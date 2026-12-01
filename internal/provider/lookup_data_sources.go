@@ -35,11 +35,11 @@ func (d *environmentDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 	resp.Schema = schema.Schema{
 		Description: "Look up an existing environment by name.",
 		Attributes: map[string]schema.Attribute{
-			"name":         schema.StringAttribute{Required: true},
-			"id":           schema.StringAttribute{Computed: true},
-			"slug":         schema.StringAttribute{Computed: true},
-			"inherit_from": schema.StringAttribute{Computed: true},
-			"is_default":   schema.BoolAttribute{Computed: true},
+			"name":         schema.StringAttribute{Description: "Name of the environment, such as Production.", Required: true},
+			"id":           schema.StringAttribute{Description: "ID of the environment.", Computed: true},
+			"slug":         schema.StringAttribute{Description: "Slug of the environment, such as production.", Computed: true},
+			"inherit_from": schema.StringAttribute{Description: "ID of the environment this one inherits shared variables from.", Computed: true},
+			"is_default":   schema.BoolAttribute{Description: "Whether this is the workspace's default environment.", Computed: true},
 		},
 	}
 }
@@ -106,15 +106,15 @@ func (d *serviceDataSource) Schema(_ context.Context, _ datasource.SchemaRequest
 		Description: "Read an existing service by ID or name, without managing it.",
 		Attributes: map[string]schema.Attribute{
 			"id":             schema.StringAttribute{Description: "ID or name of the service.", Required: true},
-			"name":           schema.StringAttribute{Computed: true},
-			"environment_id": schema.StringAttribute{Computed: true},
-			"type":           schema.StringAttribute{Computed: true},
-			"image":          schema.StringAttribute{Computed: true},
-			"branch":         schema.StringAttribute{Computed: true},
-			"region":         schema.StringAttribute{Computed: true},
-			"status":         schema.StringAttribute{Computed: true},
-			"domain":         schema.StringAttribute{Computed: true},
-			"internal_url":   schema.StringAttribute{Computed: true},
+			"name":           schema.StringAttribute{Description: "Name of the service.", Computed: true},
+			"environment_id": schema.StringAttribute{Description: "ID of the environment the service belongs to.", Computed: true},
+			"type":           schema.StringAttribute{Description: "One of web, worker, static or mcp.", Computed: true},
+			"image":          schema.StringAttribute{Description: "Docker image, for image services.", Computed: true},
+			"branch":         schema.StringAttribute{Description: "Branch deployed, for repository services.", Computed: true},
+			"region":         schema.StringAttribute{Description: "ID of the region the service runs in.", Computed: true},
+			"status":         schema.StringAttribute{Description: "Current status, such as ACTIVE.", Computed: true},
+			"domain":         schema.StringAttribute{Description: "Public URL of the service.", Computed: true},
+			"internal_url":   schema.StringAttribute{Description: "Address on Brimble's private network.", Computed: true},
 		},
 	}
 }

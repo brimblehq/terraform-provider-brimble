@@ -199,8 +199,8 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Description: "Credentials for a private registry. Changing them replaces the service.",
 				Optional:    true,
 				Attributes: map[string]schema.Attribute{
-					"username": schema.StringAttribute{Required: true},
-					"token":    schema.StringAttribute{Required: true, Sensitive: true},
+					"username": schema.StringAttribute{Description: "Registry username.", Required: true},
+					"token":    schema.StringAttribute{Description: "Registry token or password.", Required: true, Sensitive: true},
 				},
 				PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplace()},
 			},
@@ -242,9 +242,9 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Description: "Run the service on a schedule instead of continuously.",
 				Optional:    true,
 				Attributes: map[string]schema.Attribute{
-					"expression": schema.StringAttribute{Required: true},
-					"timezone":   schema.StringAttribute{Required: true},
-					"command":    schema.StringAttribute{Optional: true},
+					"expression": schema.StringAttribute{Description: "Cron expression, 5 or 6 fields.", Required: true},
+					"timezone":   schema.StringAttribute{Description: "IANA timezone the expression runs in, such as UTC.", Required: true},
+					"command":    schema.StringAttribute{Description: "Command to run on each tick. Required for web services; workers run their start command when left out.", Optional: true},
 				},
 			},
 			"public":             optionalComputedBool("Accept traffic from the internet."),

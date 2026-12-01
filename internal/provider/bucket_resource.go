@@ -74,7 +74,7 @@ func (r *bucketResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				Description: "CORS rules. Brimble's own dashboard origins are always allowed and aren't listed here.",
 				Optional:    true,
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					"allowed_origins": schema.ListAttribute{ElementType: types.StringType, Required: true},
+					"allowed_origins": schema.ListAttribute{Description: "Origins allowed to call the bucket from a browser, such as https://example.com.", ElementType: types.StringType, Required: true},
 					"allowed_methods": schema.ListAttribute{Description: "GET, HEAD, PUT, POST or DELETE.", ElementType: types.StringType, Required: true},
 					"allowed_headers": optionalStringList("Request headers browsers may send."),
 					"expose_headers":  optionalStringList("Response headers browsers may read."),
@@ -86,7 +86,7 @@ func (r *bucketResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				Optional:    true,
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 					"prefix":          schema.StringAttribute{Description: "Only objects under this prefix.", Optional: true},
-					"expiration_days": schema.Int64Attribute{Required: true},
+					"expiration_days": schema.Int64Attribute{Description: "Days after which matching objects are deleted.", Required: true},
 				}},
 			},
 			"force_destroy": schema.BoolAttribute{Description: "Delete the bucket even when it still holds objects.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},

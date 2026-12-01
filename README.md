@@ -10,7 +10,8 @@ Resources Terraform creates or imports are marked as managed by infrastructure a
 terraform {
   required_providers {
     brimble = {
-      source = "brimblehq/brimble"
+      source  = "brimblehq/brimble"
+      version = "~> 0.1"
     }
   }
 }
@@ -24,6 +25,8 @@ provider "brimble" {
 The API key needs the `iac.manage` scope, plus the scopes for what you manage: `project.*`, `env.*`, `environment.*`, `storage.*`, `domain.*`, `volume.*`, `autoscaling.*`, `drain.*`, `networking.*` and `ratelimit.*`. The provider checks for `iac.manage` before planning.
 
 `api_url` (or `BRIMBLE_API_URL`) points the provider at another Core API, such as staging.
+
+Full documentation for every resource and data source is on the [Terraform Registry](https://registry.terraform.io/providers/brimblehq/brimble/latest/docs), generated from this repository's `docs/`.
 
 ## Resources
 
@@ -49,7 +52,7 @@ The API key needs the `iac.manage` scope, plus the scopes for what you manage: `
 
 Data sources: `brimble_regions`, `brimble_storage_regions`, `brimble_database_engines`, `brimble_environment`, `brimble_service`.
 
-A full stack is in [`examples/main.tf`](examples/main.tf).
+A full stack is in [`examples/stack`](examples/stack). Per-resource examples are under [`examples/resources`](examples/resources) and [`examples/data-sources`](examples/data-sources).
 
 ## Develop
 
@@ -67,3 +70,17 @@ TF_ACC=1 BRIMBLE_API_KEY=... BRIMBLE_API_URL=https://... BRIMBLE_TEAM_ID=... \
 ```
 
 To try a local build, add a `dev_overrides` entry for `brimblehq/brimble` to your Terraform CLI configuration that points at the directory holding the built binary (`go build -o <dir>/terraform-provider-brimble .`).
+
+### Docs
+
+`docs/` is generated from the schema descriptions, `examples/` and `templates/`. After changing any of them, run:
+
+```sh
+go tool tfplugindocs generate --provider-name brimble
+```
+
+CI fails when `docs/` is out of date.
+
+### Release
+
+Push a tag such as `v0.1.0` from `main`. The Release workflow builds every platform with GoReleaser, signs the checksums with the GPG key in the `GPG_PRIVATE_KEY` and `PASSPHRASE` secrets, and publishes a GitHub release. The Terraform Registry picks it up from there. Add the version to `CHANGELOG.md` first.

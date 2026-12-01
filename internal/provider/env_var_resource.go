@@ -59,7 +59,7 @@ func (r *envVarResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				PlanModifiers: replace,
 			},
 			"name":  schema.StringAttribute{Description: "Name of the variable. Changing it replaces the variable.", Required: true, PlanModifiers: replace},
-			"value": schema.StringAttribute{Required: true, Sensitive: true},
+			"value": schema.StringAttribute{Description: "Value of the variable.", Required: true, Sensitive: true},
 		},
 	}
 }
