@@ -456,6 +456,48 @@ func TestDrainEndpoints(t *testing.T) {
 	}
 }
 
+func TestDatabaseUserAndBucketLinkEndpoints(t *testing.T) {
+	user := `{"message":"ok","data":{"id":"u1","projectId":"db1","username":"reporting","permission":"readonly","databases":["app"],"status":"active","password":"U2FsdGVkX1p"}}`
+	c, recorded := testServer(t, map[string]string{
+		"POST /v1/projects/database/db1/users":        user,
+		"GET /v1/projects/database/db1/users/u1":      user,
+		"PATCH /v1/projects/database/db1/users/u1":    user,
+		"DELETE /v1/projects/database/db1/users/u1":   `{"message":"ok","data":{}}`,
+		"POST /v1/storage/buckets/b1/link-projects":   `{"message":"ok","data":{"linked":["p1"],"skipped":[{"projectId":"p1","key":"AWS_REGION","reason":"existing"}]}}`,
+		"POST /v1/storage/buckets/b1/unlink-projects": `{"message":"ok","data":{"unlinked":["p1"]}}`,
+		"GET /v1/storage/buckets/b1/linked-projects":  `{"message":"ok","data":[{"projectId":"p1","name":"api","credentialId":"c1"}]}`,
+	})
+	ctx := context.Background()
+
+	created, err := c.CreateDatabaseUser(ctx, "db1", CreateDatabaseUserRequest{Username: "reporting", Permission: "readonly", Databases: []string{"app"}})
+	if err != nil || created.Password != "U2FsdGVkX1p" || created.Databases[0] != "app" {
+		t.Fatalf("created = %+v, %v", created, err)
+	}
+	if _, err := c.GetDatabaseUser(ctx, "db1", "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.UpdateDatabaseUser(ctx, "db1", "u1", UpdateDatabaseUserRequest{Permission: "readwrite", Databases: []string{"app"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteDatabaseUser(ctx, "db1", "u1"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := c.LinkBucket(ctx, "b1", BucketLink{ProjectID: "p1"})
+	if err != nil || result.Skipped[0].Key != "AWS_REGION" {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	if err := c.UnlinkBucket(ctx, "b1", "p1"); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := c.LinkedProjects(ctx, "b1")
+	if err != nil || linked[0].CredentialID != "c1" {
+		t.Fatalf("linked = %+v, %v", linked, err)
+	}
+	if strings.Contains((*recorded)[0].Body, "password") || (*recorded)[4].Body != `{"links":[{"projectId":"p1"}]}` || (*recorded)[5].Body != `{"projectIds":["p1"]}` {
+		t.Fatalf("bodies = %+v", *recorded)
+	}
+}
+
 func TestRegionsReportsErrors(t *testing.T) {
 	c, _ := testServer(t, map[string]string{})
 	if _, err := c.Regions(context.Background()); !IsNotFound(err) {

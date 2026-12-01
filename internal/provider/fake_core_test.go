@@ -85,11 +85,16 @@ type fakeCore struct {
 	drains                          map[string]*client.LogDrain
 	drainOrder                      []string
 	subscriptions                   map[string]bool
+	databaseUsers                   map[string]*client.DatabaseUser
+	links                           map[string][]client.LinkedProject
+	skipLinkEnv                     bool
+	hideNewLinks                    bool
+	failDecryptAfterUserCreate      bool
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
-	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}, volumes: map[string]*client.Volume{}, groups: map[string]*client.AutoscalingGroup{}, alertRules: map[string]*client.AlertRule{}, drains: map[string]*client.LogDrain{}, subscriptions: map[string]bool{}}
+	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}, volumes: map[string]*client.Volume{}, groups: map[string]*client.AutoscalingGroup{}, alertRules: map[string]*client.AlertRule{}, drains: map[string]*client.LogDrain{}, subscriptions: map[string]bool{}, databaseUsers: map[string]*client.DatabaseUser{}, links: map[string][]client.LinkedProject{}}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
 	return core
@@ -625,6 +630,104 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		f.decode(r, &body)
 		f.subscriptions[parts[2]+"/"+parts[4]] = body.Enabled
 		reply(w, http.StatusOK, "ok", client.ProjectDrain{ID: parts[4], Subscription: body})
+	case "POST /v1/projects/database/:id/users":
+		if _, ok := f.project(w, parts[3]); !ok {
+			return
+		}
+		var body client.CreateDatabaseUserRequest
+		f.decode(r, &body)
+		for _, user := range f.databaseUsers {
+			if user.Username == body.Username {
+				reply(w, http.StatusBadRequest, "A user named "+body.Username+" already exists on this database", nil)
+				return
+			}
+		}
+		user := &client.DatabaseUser{ID: f.id("dbu"), Username: body.Username, Permission: body.Permission, Databases: body.Databases, Status: "active"}
+		password := body.Password
+		if password == "" {
+			password = "generated-" + user.ID
+		}
+		f.databaseUsers[user.ID] = user
+		if f.failDecryptAfterUserCreate {
+			f.failDecryptAfterUserCreate = false
+			f.failNext["POST /v1/decrypt"]++
+		}
+		created := *user
+		created.Password = "U2FsdGVkX1" + user.ID
+		f.ciphertexts[created.Password] = password
+		reply(w, http.StatusOK, "ok", created)
+	case "GET /v1/projects/database/:id/users/:id":
+		user, ok := f.databaseUsers[parts[5]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Database user not found", nil)
+			return
+		}
+		reply(w, http.StatusOK, "ok", user)
+	case "PATCH /v1/projects/database/:id/users/:id":
+		user, ok := f.databaseUsers[parts[5]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Database user not found", nil)
+			return
+		}
+		var body client.UpdateDatabaseUserRequest
+		f.decode(r, &body)
+		user.Permission = body.Permission
+		user.Databases = body.Databases
+		reply(w, http.StatusOK, "ok", user)
+	case "DELETE /v1/projects/database/:id/users/:id":
+		if _, ok := f.databaseUsers[parts[5]]; !ok {
+			reply(w, http.StatusNotFound, "Database user not found", nil)
+			return
+		}
+		delete(f.databaseUsers, parts[5])
+		reply(w, http.StatusOK, "ok", struct{}{})
+	case "POST /v1/storage/buckets/:id/link-projects":
+		bucket, ok := f.bucket(w, parts[3])
+		if !ok {
+			return
+		}
+		var body struct {
+			Links []client.BucketLink `json:"links"`
+		}
+		f.decode(r, &body)
+		result := client.BucketLinkResult{Skipped: []client.SkippedBucketEnv{}}
+		for _, link := range body.Links {
+			credentialID := link.CredentialID
+			if credentialID == "" {
+				credentialID = f.id("cred")
+			}
+			if !f.hideNewLinks {
+				f.links[bucket.bucket.ID] = append(f.links[bucket.bucket.ID], client.LinkedProject{ProjectID: link.ProjectID, Name: "api", CredentialID: credentialID})
+			}
+			result.Linked = append(result.Linked, link.ProjectID)
+			if f.skipLinkEnv {
+				result.Skipped = append(result.Skipped, client.SkippedBucketEnv{ProjectID: link.ProjectID, Key: "AWS_REGION", Reason: "existing value is not a reference to this bucket"})
+			}
+		}
+		reply(w, http.StatusOK, "ok", result)
+	case "POST /v1/storage/buckets/:id/unlink-projects":
+		bucket, ok := f.bucket(w, parts[3])
+		if !ok {
+			return
+		}
+		var body struct {
+			ProjectIDs []string `json:"projectIds"`
+		}
+		f.decode(r, &body)
+		kept := []client.LinkedProject{}
+		for _, link := range f.links[bucket.bucket.ID] {
+			if !slices.Contains(body.ProjectIDs, link.ProjectID) {
+				kept = append(kept, link)
+			}
+		}
+		f.links[bucket.bucket.ID] = kept
+		reply(w, http.StatusOK, "ok", map[string][]string{"unlinked": body.ProjectIDs})
+	case "GET /v1/storage/buckets/:id/linked-projects":
+		bucket, ok := f.bucket(w, parts[3])
+		if !ok {
+			return
+		}
+		reply(w, http.StatusOK, "ok", f.links[bucket.bucket.ID])
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -642,7 +745,7 @@ var routeWords = map[string]bool{
 	"tls": true, "pgbouncer": true, "storage": true, "buckets": true, "credentials": true, "regions": true,
 	"environments": true, "envs": true, "domains": true, "decrypt": true, "access": true,
 	"volumes": true, "volume": true, "detach": true, "autoscaling": true, "alert-rules": true, "alerting": true,
-	"drains": true, "subscription": true,
+	"drains": true, "subscription": true, "users": true, "link-projects": true, "unlink-projects": true, "linked-projects": true,
 }
 
 func routePattern(path string) string {

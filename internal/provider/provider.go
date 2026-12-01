@@ -105,6 +105,8 @@ func (p *brimbleProvider) Resources(_ context.Context) []func() resource.Resourc
 		newAlertRuleResource,
 		newLogDrainResource,
 		newLogDrainSubscriptionResource,
+		newDatabaseUserResource,
+		newBucketLinkResource,
 	}
 }
 

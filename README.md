@@ -36,6 +36,8 @@ The API key needs the `iac.manage` scope, plus the scopes for what you manage: `
 | `brimble_alert_rule` | At most 10 per service. `channel_ids` only with `channel_mode = "specific_channels"`. Import ID: `project_id/rule_id`. Turn a service's notifications off with `brimble_service.alerting_enabled`. |
 | `brimble_log_drain` | `https` or `s3`, at most 2 per workspace. Header values and S3 keys are write-only, so changes made outside Terraform to them aren't detected (header names are). |
 | `brimble_log_drain_subscription` | Sends a service's logs to a drain. Import ID: `project_id/drain_id`. |
+| `brimble_database_user` | PostgreSQL, MySQL, MariaDB, MongoDB and ClickHouse. `password` is generated when left out; changing it replaces the user. Import ID: `database_id/user_id` (password not imported). |
+| `brimble_bucket_link` | Writes the bucket's `AWS_*` variables into a service's production environment; don't manage those names with `brimble_env_var`. Import ID: `bucket_id/project_id`. |
 | `brimble_database` | `engine` and `version` from the `brimble_database_engines` data source. `connection_string` is sensitive. TLS and PgBouncer can be turned on, not off. |
 | `brimble_bucket` | `force_destroy` deletes a bucket that still holds objects. |
 | `brimble_bucket_credential` | The secret is only available at creation, so credentials can't be imported. |
