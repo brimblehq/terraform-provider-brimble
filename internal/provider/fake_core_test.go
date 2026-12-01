@@ -289,8 +289,8 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			Protocol []string `json:"protocol"`
 		}
 		f.reply(w, http.StatusOK, "ok", []image{
-			{DatabaseImage: client.DatabaseImage{ID: "img-pg", Name: "postgresql", Version: "17", Envs: []client.DatabaseEnvDefinition{{Value: "POSTGRES_USER", Type: "username"}, {Value: "POSTGRES_PASSWORD", Type: "password"}, {Value: "POSTGRES_DB", Type: "database"}}}, Protocol: []string{"postgresql"}},
-			{DatabaseImage: client.DatabaseImage{ID: "img-neo", Name: "neo4j", Version: "5", Envs: []client.DatabaseEnvDefinition{{Value: "NEO4J_AUTH", Type: "auth"}, {Value: "NEO4J_ACCEPT_LICENSE_AGREEMENT", Type: "license"}}}, Protocol: []string{"bolt", "http"}},
+			{DatabaseImage: client.DatabaseImage{ID: "img-pg", Name: "PostgreSQL", Version: "17", Envs: []client.DatabaseEnvDefinition{{Value: "POSTGRES_USER", Type: "username"}, {Value: "POSTGRES_PASSWORD", Type: "password"}, {Value: "POSTGRES_DB", Type: "database"}}}, Protocol: []string{"postgresql"}},
+			{DatabaseImage: client.DatabaseImage{ID: "img-neo", Name: "Neo4j", Version: "5", Envs: []client.DatabaseEnvDefinition{{Value: "NEO4J_AUTH", Type: "auth"}, {Value: "NEO4J_ACCEPT_LICENSE_AGREEMENT", Type: "license"}}}, Protocol: []string{"bolt", "http"}},
 			{DatabaseImage: client.DatabaseImage{ID: "img-kafka", Name: "kafka", Version: "3", Envs: []client.DatabaseEnvDefinition{{Value: "KAFKA_NODE_ID"}, {Value: "CLUSTER_ID"}, {Value: "KAFKA_SASL_AUTH", Type: "auth"}, {Value: "EXTRA"}}}, Protocol: []string{"kafka"}},
 		})
 	case "POST /v1/projects/database":

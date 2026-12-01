@@ -2,6 +2,7 @@ package provider
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -137,7 +138,7 @@ func TestUnknownDatabaseSettingIsRejected(t *testing.T) {
 		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config:      core.config(postgres(`  environment = { POSTGRES_PASWORD = "typo" }`)),
-			ExpectError: regexp.MustCompile("POSTGRES_PASWORD isn't a setting of postgresql 17"),
+			ExpectError: regexp.MustCompile("POSTGRES_PASWORD isn't a setting of PostgreSQL 17"),
 		}},
 	})
 }
@@ -191,6 +192,30 @@ resource "brimble_environment" "extra" {
 			{
 				Config: core.config(disk(`brimble_environment.extra.id == "" ? 20 : 40`)),
 				Check:  resource.TestCheckResourceAttr("brimble_service.api", "persistent_disk.size", "40"),
+			},
+		},
+	})
+}
+
+func TestEngineCaseDoesNotReplaceTheDatabase(t *testing.T) {
+	core := newFakeCore(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{
+			{Config: core.config(postgres(""))},
+			{
+				Config: core.config(strings.Replace(postgres(""), `"postgresql"`, `"PostgreSQL"`, 1)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("brimble_database.db", plancheck.ResourceActionUpdate)},
+				},
+			},
+			{
+				Config: core.config(strings.Replace(postgres(""), `engine         = "postgresql"`, `engine         = "neo4j"`, 1)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("brimble_database.db", plancheck.ResourceActionReplace)},
+				},
+				ExpectError: regexp.MustCompile("Unknown engine or version"),
 			},
 		},
 	})
