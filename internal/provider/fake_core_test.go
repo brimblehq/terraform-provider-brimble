@@ -30,6 +30,8 @@ type fakeProject struct {
 	status        string
 	claimed       bool
 	logs          []client.DeployLog
+	volumeID      string
+	volumeMount   string
 }
 
 type fakeDatabase struct {
@@ -74,11 +76,12 @@ type fakeCore struct {
 	failNext                        map[string]int
 	environments                    map[string]*fakeEnvironment
 	projects                        map[string]*fakeProject
+	volumes                         map[string]*client.Volume
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
-	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}}
+	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}, volumes: map[string]*client.Volume{}}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
 	return core
@@ -190,11 +193,20 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		var update client.UpdateSettingsRequest
 		f.decode(r, &update)
+		volumeChange := update.VolumeID != nil || update.DiskSize != nil || update.MountPath != nil
+		if volumeChange && !update.Deploy {
+			reply(w, http.StatusUnprocessableEntity, "This change needs a deploy; send deploy: true", nil)
+			return
+		}
+		if message := f.attachVolume(project, valueOf(update.VolumeID), update.DiskSize, valueOf(update.MountPath)); message != "" {
+			reply(w, http.StatusBadRequest, message, nil)
+			return
+		}
 		if f.failReadAfterPatch {
 			f.failReadAfterPatch = false
 			f.failNext["GET /v1/projects/:id"]++
 		}
-		result := client.SettingsUpdate{Deployed: f.applySettings(project, update) && update.Deploy}
+		result := client.SettingsUpdate{Deployed: (f.applySettings(project, update) || volumeChange) && update.Deploy}
 		if result.Deployed {
 			result.LogID = f.deploy(project)
 		}
@@ -208,9 +220,11 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		project.claimed = true
 		reply(w, http.StatusOK, "ok", client.IacOwnership{KeyID: "key-1"})
 	case "DELETE /v1/projects/:id":
-		if _, ok := f.project(w, parts[2]); !ok {
+		project, ok := f.project(w, parts[2])
+		if !ok {
 			return
 		}
+		f.detach(project)
 		delete(f.projects, parts[2])
 		reply(w, http.StatusOK, "ok", nil)
 	case "GET /v1/projects/available-databases":
@@ -417,6 +431,42 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			environments = append(environments, *environment)
 		}
 		reply(w, http.StatusOK, "ok", environments)
+	case "POST /v1/volumes":
+		var body client.CreateVolumeRequest
+		f.decode(r, &body)
+		volume := &client.Volume{ID: f.id("vol"), Name: body.Name, Type: body.Type, Size: body.SizeGB, Region: &client.VolumeRegion{ID: body.Region}}
+		f.volumes[volume.ID] = volume
+		reply(w, http.StatusCreated, "ok", volume)
+	case "GET /v1/volumes/:id":
+		volume, ok := f.volumes[parts[2]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Volume not found", nil)
+			return
+		}
+		reply(w, http.StatusOK, "ok", volume)
+	case "DELETE /v1/volumes/:id":
+		volume, ok := f.volumes[parts[2]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Volume not found", nil)
+			return
+		}
+		if volume.AttachedProjectID != "" {
+			reply(w, http.StatusBadRequest, "Volume is attached; detach it before deleting", nil)
+			return
+		}
+		delete(f.volumes, parts[2])
+		reply(w, http.StatusNoContent, "ok", nil)
+	case "POST /v1/projects/:id/volume/detach":
+		project, ok := f.project(w, parts[2])
+		if !ok {
+			return
+		}
+		if project.volumeID == "" {
+			reply(w, http.StatusBadRequest, "No volume attached", nil)
+			return
+		}
+		f.detach(project)
+		reply(w, http.StatusOK, "ok", map[string]any{"id": parts[2], "redeployQueued": true})
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -433,6 +483,7 @@ var routeWords = map[string]bool{
 	"projects": true, "iac": true, "settings": true, "logs": true, "database": true, "available-databases": true,
 	"tls": true, "pgbouncer": true, "storage": true, "buckets": true, "credentials": true, "regions": true,
 	"environments": true, "envs": true, "domains": true, "decrypt": true, "access": true,
+	"volumes": true, "volume": true, "detach": true,
 }
 
 func routePattern(path string) string {
@@ -517,7 +568,12 @@ func (f *fakeCore) createProject(w http.ResponseWriter, r *http.Request) {
 		settings.CronTimezone = valueOf(body.CronTimezone)
 		settings.CronCommand = valueOf(body.CronCommand)
 	}
+	settings.AutoscalingGroup = body.AutoscalingGroup
 	project := &fakeProject{environmentID: body.EnvironmentID, settings: settings}
+	if message := f.attachVolume(project, body.VolumeID, body.DiskSize, body.MountPath); message != "" {
+		reply(w, http.StatusBadRequest, message, nil)
+		return
+	}
 	f.projects[settings.ID] = project
 	logID := ""
 	if !f.skipDeployLog {
@@ -579,12 +635,54 @@ func (f *fakeCore) applySettings(project *fakeProject, update client.UpdateSetti
 		settings.WatchPaths = update.WatchPaths
 		changed = true
 	}
+	setString(&settings.AutoscalingGroup, update.AutoscalingGroup)
 	if !settings.CronEnabled {
 		settings.CronExpression = ""
 		settings.CronTimezone = ""
 		settings.CronCommand = ""
 	}
 	return changed
+}
+
+func (f *fakeCore) attachVolume(project *fakeProject, volumeID string, diskSize *int64, mountPath string) string {
+	if volumeID != "" && project.volumeID != "" && volumeID != project.volumeID {
+		return "Project already has a different attached volume"
+	}
+	if volumeID != "" && project.volumeID == "" {
+		volume, ok := f.volumes[volumeID]
+		if !ok {
+			return "Volume not found"
+		}
+		if volume.AttachedProjectID != "" {
+			return "This volume is already in use. Detach it first."
+		}
+		volume.AttachedProjectID = project.settings.ID
+		project.volumeID = volumeID
+	}
+	if diskSize != nil && project.volumeID == "" {
+		volume := &client.Volume{ID: f.id("vol"), Name: project.settings.Name, Type: "web", Size: *diskSize, AttachedProjectID: project.settings.ID}
+		f.volumes[volume.ID] = volume
+		project.volumeID = volume.ID
+	}
+	if diskSize != nil {
+		volume := f.volumes[project.volumeID]
+		if *diskSize < volume.Size {
+			return "You can't shrink this volume."
+		}
+		volume.Size = *diskSize
+	}
+	if mountPath != "" {
+		project.volumeMount = mountPath
+	}
+	return ""
+}
+
+func (f *fakeCore) detach(project *fakeProject) {
+	if volume, ok := f.volumes[project.volumeID]; ok {
+		volume.AttachedProjectID = ""
+	}
+	project.volumeID = ""
+	project.volumeMount = ""
 }
 
 func valueOf(value *string) string {
@@ -603,6 +701,10 @@ func (f *fakeCore) projectView(project *fakeProject) client.Project {
 		EnvironmentID: project.environmentID,
 		Domain:        "https://" + project.settings.Name + ".brimble.app",
 		InternalURL:   project.settings.Name + ".internal:8000",
+		VolumeMount:   project.volumeMount,
+	}
+	if volume, ok := f.volumes[project.volumeID]; ok {
+		view.Volume = volume
 	}
 	if project.database == nil {
 		return view

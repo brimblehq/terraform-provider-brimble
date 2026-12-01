@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -336,6 +337,34 @@ func TestEndpointsUseTheRightMethodsAndPaths(t *testing.T) {
 		if request.Method == http.MethodDelete && request.Path == "/v1/environments/env1" && request.Query != "deleteProjects=true" {
 			t.Fatalf("environment delete query = %q", request.Query)
 		}
+	}
+}
+
+func TestVolumeEndpoints(t *testing.T) {
+	c, recorded := testServer(t, map[string]string{
+		"POST /v1/volumes":                   `{"message":"ok","data":{"id":"v1","name":"data","size":20,"region":{"id":"r1"}}}`,
+		"GET /v1/volumes/v1":                 `{"message":"ok","data":{"id":"v1","attached_project_id":"p1"}}`,
+		"DELETE /v1/volumes/v1":              "",
+		"POST /v1/projects/p1/volume/detach": `{"message":"ok","data":{"id":"p1","redeployQueued":true}}`,
+	})
+	ctx := context.Background()
+
+	created, err := c.CreateVolume(ctx, CreateVolumeRequest{Name: "data", SizeGB: 20, Region: "r1", Type: "web"})
+	if err != nil || created.Region.ID != "r1" || created.Size != 20 {
+		t.Fatalf("created = %+v, %v", created, err)
+	}
+	read, err := c.GetVolume(ctx, "v1")
+	if err != nil || read.AttachedProjectID != "p1" {
+		t.Fatalf("read = %+v, %v", read, err)
+	}
+	if err := c.DeleteVolume(ctx, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DetachVolume(ctx, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains((*recorded)[0].Body, `"teamId":"team-1"`) {
+		t.Fatalf("create body = %s", (*recorded)[0].Body)
 	}
 }
 

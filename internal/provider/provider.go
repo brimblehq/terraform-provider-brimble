@@ -100,6 +100,7 @@ func (p *brimbleProvider) Resources(_ context.Context) []func() resource.Resourc
 		newBucketCredentialResource,
 		newEnvVarResource,
 		newDomainResource,
+		newVolumeResource,
 	}
 }
 
