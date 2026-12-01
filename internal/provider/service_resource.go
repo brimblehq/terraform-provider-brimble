@@ -103,6 +103,7 @@ type serviceModel struct {
 	Volume              *serviceVolumeModel       `tfsdk:"volume"`
 	PersistentDisk      *persistentDiskModel      `tfsdk:"persistent_disk"`
 	AutoscalingGroupID  types.String              `tfsdk:"autoscaling_group_id"`
+	AlertingEnabled     types.Bool                `tfsdk:"alerting_enabled"`
 	Domain              types.String              `tfsdk:"domain"`
 	InternalURL         types.String              `tfsdk:"internal_url"`
 	Status              types.String              `tfsdk:"status"`
@@ -255,6 +256,7 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 					"mount_path": schema.StringAttribute{Description: "Absolute path to mount it at.", Required: true},
 				},
 			},
+			"alerting_enabled":     optionalComputedBool("Send this service's alert rule notifications."),
 			"autoscaling_group_id": schema.StringAttribute{Description: "ID of a brimble_autoscaling_group to scale the service with.", Optional: true},
 			"domain":               schema.StringAttribute{Description: "Public URL of the service.", Computed: true},
 			"internal_url":         schema.StringAttribute{Description: "Address on Brimble's private network.", Computed: true},
@@ -357,6 +359,12 @@ func (r *serviceResource) Create(ctx context.Context, req resource.CreateRequest
 		resp.Diagnostics.AddError("Service deploy failed", err.Error())
 		return
 	}
+	if !plan.AlertingEnabled.IsUnknown() && !plan.AlertingEnabled.ValueBool() {
+		if err := r.client.SetAlerting(ctx, created.ID, false); err != nil {
+			resp.Diagnostics.AddError("Unable to turn off alerting", err.Error())
+			return
+		}
+	}
 
 	requested := plan.Type.ValueString()
 	_, diags := r.refresh(ctx, &plan)
@@ -405,6 +413,12 @@ func (r *serviceResource) Update(ctx context.Context, req resource.UpdateRequest
 	if result.Deployed {
 		if err := r.waitForDeploy(ctx, state.ID.ValueString(), result.LogID); err != nil {
 			resp.Diagnostics.AddError("Service deploy failed", err.Error())
+			return
+		}
+	}
+	if enabled := changedBool(plan.AlertingEnabled, state.AlertingEnabled); enabled != nil {
+		if err := r.client.SetAlerting(ctx, state.ID.ValueString(), *enabled); err != nil {
+			resp.Diagnostics.AddError("Unable to change alerting", err.Error())
 			return
 		}
 	}
@@ -496,6 +510,7 @@ func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) (boo
 
 	model.WatchPaths = stringListValue(settings.WatchPaths)
 	model.AutoscalingGroupID = optionalString(settings.AutoscalingGroup)
+	model.AlertingEnabled = types.BoolValue(settings.AlertingEnabled == nil || *settings.AlertingEnabled)
 	applyAttachedVolume(model, project)
 
 	if settings.Image != "" {

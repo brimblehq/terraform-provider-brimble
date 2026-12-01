@@ -111,6 +111,7 @@ type ProjectSettings struct {
 	BuildCacheEnabled bool          `json:"buildCacheEnabled"`
 	BuildHealthCheck  *bool         `json:"buildHealthCheck"`
 	AutoscalingGroup  string        `json:"autoscalingGroup"`
+	AlertingEnabled   *bool         `json:"alertingEnabled"`
 	ManagedByIac      *IacOwnership `json:"managedByIac"`
 }
 

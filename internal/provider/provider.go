@@ -101,6 +101,8 @@ func (p *brimbleProvider) Resources(_ context.Context) []func() resource.Resourc
 		newEnvVarResource,
 		newDomainResource,
 		newVolumeResource,
+		newAutoscalingGroupResource,
+		newAlertRuleResource,
 	}
 }
 

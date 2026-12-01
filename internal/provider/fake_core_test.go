@@ -77,11 +77,14 @@ type fakeCore struct {
 	environments                    map[string]*fakeEnvironment
 	projects                        map[string]*fakeProject
 	volumes                         map[string]*client.Volume
+	groups                          map[string]*client.AutoscalingGroup
+	failGroupReadAfterUpdate        bool
+	alertRules                      map[string]*client.AlertRule
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
-	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}, volumes: map[string]*client.Volume{}}
+	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}, volumes: map[string]*client.Volume{}, groups: map[string]*client.AutoscalingGroup{}, alertRules: map[string]*client.AlertRule{}}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
 	return core
@@ -467,6 +470,96 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		f.detach(project)
 		reply(w, http.StatusOK, "ok", map[string]any{"id": parts[2], "redeployQueued": true})
+	case "POST /v1/autoscaling":
+		var body client.AutoscalingGroupRequest
+		f.decode(r, &body)
+		group := &client.AutoscalingGroup{ID: f.id("asg"), Replicas: 1, MinContainers: 1, MaxContainers: 10}
+		applyGroup(group, body)
+		f.groups[group.ID] = group
+		reply(w, http.StatusCreated, "ok", group)
+	case "GET /v1/autoscaling/:id":
+		group, ok := f.groups[parts[2]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Autoscaling group not found", nil)
+			return
+		}
+		reply(w, http.StatusOK, "ok", group)
+	case "PUT /v1/autoscaling/:id":
+		group, ok := f.groups[parts[2]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Autoscaling group not found", nil)
+			return
+		}
+		var body client.AutoscalingGroupRequest
+		f.decode(r, &body)
+		applyGroup(group, body)
+		if f.failGroupReadAfterUpdate {
+			f.failGroupReadAfterUpdate = false
+			f.failNext["GET /v1/autoscaling/:id"]++
+		}
+		reply(w, http.StatusOK, "Group updated", struct{}{})
+	case "DELETE /v1/autoscaling/:id":
+		for _, project := range f.projects {
+			if project.settings.AutoscalingGroup == parts[2] {
+				reply(w, http.StatusConflict, "You currently have projects associated with this autoscaling group", nil)
+				return
+			}
+		}
+		group := f.groups[parts[2]]
+		delete(f.groups, parts[2])
+		reply(w, http.StatusOK, "ok", group)
+	case "POST /v1/projects/:id/alert-rules":
+		if _, ok := f.project(w, parts[2]); !ok {
+			return
+		}
+		var body client.AlertRuleRequest
+		f.decode(r, &body)
+		rule := &client.AlertRule{ID: f.id("rule"), ProjectID: parts[2], Enabled: true, CooldownSeconds: 1800}
+		if message := applyRule(rule, body); message != "" {
+			reply(w, http.StatusBadRequest, message, nil)
+			return
+		}
+		f.alertRules[rule.ID] = rule
+		reply(w, http.StatusCreated, "ok", rule)
+	case "GET /v1/projects/:id/alert-rules/:id":
+		rule, ok := f.alertRules[parts[4]]
+		if !ok || rule.ProjectID != parts[2] {
+			reply(w, http.StatusNotFound, "Alert rule not found", nil)
+			return
+		}
+		reply(w, http.StatusOK, "ok", rule)
+	case "PATCH /v1/projects/:id/alert-rules/:id":
+		rule, ok := f.alertRules[parts[4]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Alert rule not found", nil)
+			return
+		}
+		var body client.AlertRuleRequest
+		f.decode(r, &body)
+		if message := applyRule(rule, body); message != "" {
+			reply(w, http.StatusBadRequest, message, nil)
+			return
+		}
+		reply(w, http.StatusOK, "ok", rule)
+	case "DELETE /v1/projects/:id/alert-rules/:id":
+		rule, ok := f.alertRules[parts[4]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Alert rule not found", nil)
+			return
+		}
+		delete(f.alertRules, parts[4])
+		reply(w, http.StatusOK, "ok", rule)
+	case "PATCH /v1/projects/:id/alerting":
+		project, ok := f.project(w, parts[2])
+		if !ok {
+			return
+		}
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		f.decode(r, &body)
+		project.settings.AlertingEnabled = &body.Enabled
+		reply(w, http.StatusOK, "ok", map[string]bool{"alerting_enabled": body.Enabled})
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -483,7 +576,7 @@ var routeWords = map[string]bool{
 	"projects": true, "iac": true, "settings": true, "logs": true, "database": true, "available-databases": true,
 	"tls": true, "pgbouncer": true, "storage": true, "buckets": true, "credentials": true, "regions": true,
 	"environments": true, "envs": true, "domains": true, "decrypt": true, "access": true,
-	"volumes": true, "volume": true, "detach": true,
+	"volumes": true, "volume": true, "detach": true, "autoscaling": true, "alert-rules": true, "alerting": true,
 }
 
 func routePattern(path string) string {
@@ -673,6 +766,41 @@ func (f *fakeCore) attachVolume(project *fakeProject, volumeID string, diskSize 
 	}
 	if mountPath != "" {
 		project.volumeMount = mountPath
+	}
+	return ""
+}
+
+func applyGroup(group *client.AutoscalingGroup, body client.AutoscalingGroupRequest) {
+	group.Name = body.Name
+	group.Active = body.Active
+	set := func(target *int64, value *int64) {
+		if value != nil {
+			*target = *value
+		}
+	}
+	set(&group.Replicas, body.Replicas)
+	set(&group.MinContainers, body.MinContainers)
+	set(&group.MaxContainers, body.MaxContainers)
+	set(&group.MaxCPU, body.MaxCPU)
+	set(&group.MaxMemory, body.MaxMemory)
+}
+
+func applyRule(rule *client.AlertRule, body client.AlertRuleRequest) string {
+	if (body.ChannelMode == "specific_channels") != (len(body.ChannelIDs) > 0) {
+		return "channel_ids must match channel_mode"
+	}
+	rule.Name = body.Name
+	rule.Metric = body.Metric
+	rule.Condition = body.Condition
+	rule.Threshold = body.Threshold
+	rule.DurationSeconds = body.DurationSeconds
+	rule.ChannelMode = body.ChannelMode
+	rule.ChannelIDs = body.ChannelIDs
+	if body.CooldownSeconds > 0 {
+		rule.CooldownSeconds = body.CooldownSeconds
+	}
+	if body.Enabled != nil {
+		rule.Enabled = *body.Enabled
 	}
 	return ""
 }

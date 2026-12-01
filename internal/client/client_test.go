@@ -368,6 +368,57 @@ func TestVolumeEndpoints(t *testing.T) {
 	}
 }
 
+func TestAutoscalingAndAlertEndpoints(t *testing.T) {
+	c, recorded := testServer(t, map[string]string{
+		"POST /v1/autoscaling":                  `{"message":"ok","data":{"_id":"g1","name":"web","active":true,"max_cpu":70}}`,
+		"GET /v1/autoscaling/g1":                `{"message":"ok","data":{"_id":"g1","replicas":2}}`,
+		"PUT /v1/autoscaling/g1":                `{"message":"ok","data":{}}`,
+		"DELETE /v1/autoscaling/g1":             `{"message":"ok","data":null}`,
+		"POST /v1/projects/p1/alert-rules":      `{"message":"ok","data":{"_id":"r1","threshold":85.5,"channel_ids":[]}}`,
+		"GET /v1/projects/p1/alert-rules/r1":    `{"message":"ok","data":{"_id":"r1","enabled":false}}`,
+		"PATCH /v1/projects/p1/alert-rules/r1":  `{"message":"ok","data":{"_id":"r1","cooldown_seconds":600}}`,
+		"DELETE /v1/projects/p1/alert-rules/r1": `{"message":"ok","data":{"_id":"r1"}}`,
+		"PATCH /v1/projects/p1/alerting":        `{"message":"ok","data":{"alerting_enabled":false}}`,
+	})
+	ctx := context.Background()
+
+	group, err := c.CreateAutoscalingGroup(ctx, AutoscalingGroupRequest{Name: "web", Active: true})
+	if err != nil || group.ID != "g1" || group.MaxCPU != 70 {
+		t.Fatalf("group = %+v, %v", group, err)
+	}
+	read, err := c.GetAutoscalingGroup(ctx, "g1")
+	if err != nil || read.Replicas != 2 {
+		t.Fatalf("read = %+v, %v", read, err)
+	}
+	if err := c.UpdateAutoscalingGroup(ctx, "g1", AutoscalingGroupRequest{Name: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteAutoscalingGroup(ctx, "g1"); err != nil {
+		t.Fatal(err)
+	}
+	rule, err := c.CreateAlertRule(ctx, "p1", AlertRuleRequest{Name: "cpu", ChannelIDs: []string{}})
+	if err != nil || rule.Threshold != 85.5 {
+		t.Fatalf("rule = %+v, %v", rule, err)
+	}
+	got, err := c.GetAlertRule(ctx, "p1", "r1")
+	if err != nil || got.Enabled {
+		t.Fatalf("got = %+v, %v", got, err)
+	}
+	updated, err := c.UpdateAlertRule(ctx, "p1", "r1", AlertRuleRequest{Name: "cpu"})
+	if err != nil || updated.CooldownSeconds != 600 {
+		t.Fatalf("updated = %+v, %v", updated, err)
+	}
+	if err := c.DeleteAlertRule(ctx, "p1", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetAlerting(ctx, "p1", false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains((*recorded)[0].Body, `"team_id":"team-1"`) || !strings.Contains((*recorded)[4].Body, `"channel_ids":[]`) || (*recorded)[8].Body != `{"enabled":false}` {
+		t.Fatalf("bodies = %+v", *recorded)
+	}
+}
+
 func TestRegionsReportsErrors(t *testing.T) {
 	c, _ := testServer(t, map[string]string{})
 	if _, err := c.Regions(context.Background()); !IsNotFound(err) {
