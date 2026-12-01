@@ -9,7 +9,7 @@ resource "brimble_autoscaling_group" "web" {
 resource "brimble_service" "web" {
   name                 = "web"
   environment_id       = brimble_environment.production.id
-  region               = data.brimble_regions.all.items[0].id
+  region               = local.web_region
   image                = "nginx:1.27"
   autoscaling_group_id = brimble_autoscaling_group.web.id
 }

@@ -83,12 +83,16 @@ func (r *databaseResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			"name":           schema.StringAttribute{Description: "Name of the database, 3 to 63 letters, digits or dashes.", Required: true},
 			"environment_id": schema.StringAttribute{Description: "ID of the environment. Changing it replaces the database.", Required: true, PlanModifiers: replace},
 			"region":         schema.StringAttribute{Description: "ID of the region. Changing it replaces the database.", Required: true, PlanModifiers: replace},
-			"engine":         schema.StringAttribute{Description: "Engine, such as postgresql. See the brimble_database_engines data source. Changing it replaces the database.", Required: true, PlanModifiers: replace},
-			"version":        schema.StringAttribute{Description: "Engine version, such as 17. Changing it replaces the database.", Required: true, PlanModifiers: replace},
-			"cpu":            optionalComputedFloat("vCPUs."),
-			"memory":         optionalComputedFloat("Memory in GB."),
-			"disk":           optionalComputedFloat("Disk in GB, at most 50."),
-			"start_command":  optionalComputedString("Extra engine settings, such as -c shared_buffers=512MB."),
+			"engine": schema.StringAttribute{
+				Description:   "Engine, such as postgresql; case doesn't matter. See the brimble_database_engines data source. Changing it to another engine replaces the database.",
+				Required:      true,
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIf(otherEngine, "Changing the engine replaces the database.", "Changing the engine replaces the database.")},
+			},
+			"version":       schema.StringAttribute{Description: "Engine version, such as 17. Changing it replaces the database.", Required: true, PlanModifiers: replace},
+			"cpu":           optionalComputedFloat("vCPUs."),
+			"memory":        optionalComputedFloat("Memory in GB."),
+			"disk":          optionalComputedFloat("Disk in GB, at most 50."),
+			"start_command": optionalComputedString("Extra engine settings, such as -c shared_buffers=512MB."),
 			"allowed_ips": schema.ListAttribute{
 				Description: "IP addresses or CIDR ranges allowed to connect over the public endpoint. Brimble doesn't return this list, so changes made outside Terraform aren't detected.",
 				ElementType: types.StringType,
@@ -325,9 +329,13 @@ func (r *databaseResource) refresh(ctx context.Context, model *databaseModel) er
 	return nil
 }
 
+func otherEngine(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+	resp.RequiresReplace = !strings.EqualFold(req.StateValue.ValueString(), req.PlanValue.ValueString())
+}
+
 func findDatabaseImage(images []client.DatabaseImage, engine, version string) (client.DatabaseImage, bool) {
 	for _, image := range images {
-		if image.Name == engine && image.Version == version {
+		if strings.EqualFold(image.Name, engine) && image.Version == version {
 			return image, true
 		}
 	}

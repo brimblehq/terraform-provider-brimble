@@ -132,7 +132,7 @@ func TestDatabaseUnknownEngineAndFailedProvisioning(t *testing.T) {
 		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config:      core.config(strings.Replace(postgres(""), `version        = "17"`, `version        = "9"`, 1)),
-			ExpectError: regexp.MustCompile("Available: postgresql 17, neo4j 5, kafka 3"),
+			ExpectError: regexp.MustCompile("Available: PostgreSQL 17, Neo4j 5, kafka 3"),
 		}},
 	})
 

@@ -13,8 +13,9 @@ data "brimble_regions" "all" {}
 data "brimble_storage_regions" "all" {}
 
 locals {
-  region         = data.brimble_regions.all.items[0].id
-  storage_region = data.brimble_storage_regions.all.items[0].id
+  web_region      = [for region in data.brimble_regions.all.items : region.id if region.type == "web" && region.available][0]
+  database_region = [for region in data.brimble_regions.all.items : region.id if region.type == "database" && region.available][0]
+  storage_region  = data.brimble_storage_regions.all.items[0].id
 }
 
 resource "brimble_environment" "staging" {
@@ -24,7 +25,7 @@ resource "brimble_environment" "staging" {
 resource "brimble_database" "db" {
   name           = "app-db"
   environment_id = brimble_environment.staging.id
-  region         = local.region
+  region         = local.database_region
   engine         = "postgresql"
   version        = "17"
 }
@@ -32,7 +33,7 @@ resource "brimble_database" "db" {
 resource "brimble_service" "web" {
   name           = "web"
   environment_id = brimble_environment.staging.id
-  region         = local.region
+  region         = local.web_region
   image          = "nginx:1.27"
   port           = 80
 
@@ -72,7 +73,7 @@ resource "brimble_autoscaling_group" "web" {
 resource "brimble_volume" "data" {
   name   = "web-data"
   size   = 10
-  region = local.region
+  region = local.web_region
 }
 
 resource "brimble_alert_rule" "cpu" {
