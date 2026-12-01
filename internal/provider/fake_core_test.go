@@ -40,6 +40,12 @@ type fakeDatabase struct {
 	password     string
 }
 
+type fakeBucket struct {
+	bucket      client.Bucket
+	hasObjects  bool
+	credentials []client.Credential
+}
+
 type fakeCore struct {
 	t                               *testing.T
 	server                          *httptest.Server
@@ -54,6 +60,8 @@ type fakeCore struct {
 	failReadAfterDatabaseUpdate     bool
 	failSettingsAfterDatabaseCreate bool
 	ciphertexts                     map[string]string
+	buckets                         map[string]*fakeBucket
+	bucketsHaveObjects              bool
 	deploys                         int
 	failNext                        map[string]int
 	environments                    map[string]*fakeEnvironment
@@ -62,7 +70,7 @@ type fakeCore struct {
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
-	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}}
+	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
 	return core
@@ -244,6 +252,82 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			body.Environments[index].Value = f.ciphertexts[value.Value]
 		}
 		reply(w, http.StatusOK, "ok", body.Environments)
+	case "POST /v1/storage/buckets":
+		var body client.CreateBucketRequest
+		f.decode(r, &body)
+		bucket := client.Bucket{ID: f.id("bkt"), Name: body.Name, BucketName: body.Name + "-x1", Region: body.Region, IsPublic: body.IsPublic, URL: "https://" + body.Name + ".s3.brimble.io", ProjectID: body.ProjectID, EnvironmentID: body.EnvironmentID, CorsRules: body.CorsRules, LifecycleRules: body.LifecycleRules}
+		f.buckets[bucket.ID] = &fakeBucket{bucket: bucket, hasObjects: f.bucketsHaveObjects}
+		reply(w, http.StatusCreated, "ok", bucket)
+	case "GET /v1/storage/buckets/:id":
+		bucket, ok := f.bucket(w, parts[3])
+		if !ok {
+			return
+		}
+		reply(w, http.StatusOK, "ok", bucket.bucket)
+	case "PATCH /v1/storage/buckets/:id":
+		bucket, ok := f.bucket(w, parts[3])
+		if !ok {
+			return
+		}
+		var body client.UpdateBucketRequest
+		f.decode(r, &body)
+		bucket.bucket.IsPublic = body.IsPublic
+		bucket.bucket.CorsRules = body.CorsRules
+		bucket.bucket.LifecycleRules = body.LifecycleRules
+		reply(w, http.StatusOK, "ok", bucket.bucket)
+	case "DELETE /v1/storage/buckets/:id":
+		bucket, ok := f.bucket(w, parts[3])
+		if !ok {
+			return
+		}
+		if bucket.hasObjects && r.URL.Query().Get("force") != "true" {
+			reply(w, http.StatusBadRequest, "Bucket is not empty", nil)
+			return
+		}
+		delete(f.buckets, parts[3])
+		reply(w, http.StatusOK, "ok", nil)
+	case "PUT /v1/storage/buckets/:id/iac":
+		if _, ok := f.bucket(w, parts[3]); !ok {
+			return
+		}
+		reply(w, http.StatusOK, "ok", client.IacOwnership{KeyID: "key-1"})
+	case "POST /v1/storage/buckets/:id/credentials":
+		bucket, ok := f.bucket(w, parts[3])
+		if !ok {
+			return
+		}
+		var body struct {
+			Role string `json:"role"`
+		}
+		f.decode(r, &body)
+		credential := client.Credential{ID: f.id("cred"), AccessKeyID: "AK" + strconv.Itoa(f.nextID), Role: body.Role}
+		bucket.credentials = append(bucket.credentials, credential)
+		ciphertext := "U2FsdGVkX1" + credential.ID
+		f.ciphertexts[ciphertext] = "secret-" + credential.ID
+		reply(w, http.StatusCreated, "ok", client.CreatedCredential{ID: credential.ID, AccessKeyID: credential.AccessKeyID, SecretAccessKey: ciphertext, Role: body.Role, Region: "abj", Endpoint: "https://s3.example.com"})
+	case "GET /v1/storage/buckets/:id/credentials":
+		bucket, ok := f.bucket(w, parts[3])
+		if !ok {
+			return
+		}
+		reply(w, http.StatusOK, "ok", bucket.credentials)
+	case "DELETE /v1/storage/buckets/:id/credentials/:id":
+		bucket, ok := f.bucket(w, parts[3])
+		if !ok {
+			return
+		}
+		kept := []client.Credential{}
+		for _, credential := range bucket.credentials {
+			if credential.ID != parts[5] {
+				kept = append(kept, credential)
+			}
+		}
+		if len(kept) == len(bucket.credentials) {
+			reply(w, http.StatusNotFound, "Credential not found", nil)
+			return
+		}
+		bucket.credentials = kept
+		reply(w, http.StatusOK, "ok", nil)
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -256,14 +340,17 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var literalSegments = map[string]bool{"iac": true, "database": true, "available-databases": true, "tls": true, "pgbouncer": true}
+var routeWords = map[string]bool{
+	"projects": true, "iac": true, "settings": true, "logs": true, "database": true, "available-databases": true,
+	"tls": true, "pgbouncer": true, "storage": true, "buckets": true, "credentials": true, "regions": true,
+	"environments": true, "envs": true, "domains": true, "decrypt": true, "access": true,
+}
 
 func routePattern(path string) string {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
-	for index := 2; index < len(parts) && index < 4; index++ {
-		if !literalSegments[parts[index]] && !literalSegments[parts[1]] {
+	for index := 1; index < len(parts); index++ {
+		if !routeWords[parts[index]] {
 			parts[index] = ":id"
-			break
 		}
 	}
 	return "/" + strings.Join(parts, "/")
@@ -461,4 +548,12 @@ func (f *fakeCore) createDatabase(w http.ResponseWriter, r *http.Request) {
 		database:      &fakeDatabase{tls: body.TLSEnabled, pgbouncer: body.PgBouncerEnabled, phase: f.databasePhase, environments: body.Environments},
 	}
 	reply(w, http.StatusCreated, "ok", client.CreatedDatabase{ID: settings.ID, Name: body.Name})
+}
+
+func (f *fakeCore) bucket(w http.ResponseWriter, id string) (*fakeBucket, bool) {
+	bucket, ok := f.buckets[id]
+	if !ok {
+		reply(w, http.StatusNotFound, "Storage bucket not found", nil)
+	}
+	return bucket, ok
 }
