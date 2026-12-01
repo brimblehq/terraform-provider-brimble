@@ -104,5 +104,11 @@ func (p *brimbleProvider) Resources(_ context.Context) []func() resource.Resourc
 }
 
 func (p *brimbleProvider) DataSources(_ context.Context) []func() datasource.DataSource {
-	return nil
+	return []func() datasource.DataSource{
+		newRegionsDataSource,
+		newStorageRegionsDataSource,
+		newDatabaseEnginesDataSource,
+		newEnvironmentDataSource,
+		newServiceDataSource,
+	}
 }
