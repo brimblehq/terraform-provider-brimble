@@ -1,6 +1,6 @@
 # Terraform provider for Brimble
 
-Manage Brimble environments, services, databases, buckets, environment variables and domains with Terraform.
+Manage Brimble environments, services, databases, buckets, environment variables, domains, volumes, autoscaling, alerts, log drains, database users, networking, rate limits and config files with Terraform.
 
 Resources Terraform creates or imports are marked as managed by infrastructure as code (IaC). Brimble then shows them as read-only in the dashboard and blocks brimble.toml from changing them.
 
@@ -59,11 +59,11 @@ go test ./internal/...
 
 Tests run the Terraform CLI against an in-memory fake of the Brimble API. CI requires 100% coverage of `internal/...`.
 
-Acceptance tests run against a real workspace and create billable resources:
+Acceptance tests run against a real workspace and create billable resources. `TestAcceptancePhase3` also needs a plan with volumes, autoscaling, alerting, log drains and rate limiting:
 
 ```sh
 TF_ACC=1 BRIMBLE_API_KEY=... BRIMBLE_API_URL=https://... BRIMBLE_TEAM_ID=... \
-  go test ./internal/provider -run Acceptance -timeout 60m
+  go test ./internal/provider -run Acceptance -timeout 90m
 ```
 
 To try a local build, add a `dev_overrides` entry for `brimblehq/brimble` to your Terraform CLI configuration that points at the directory holding the built binary (`go build -o <dir>/terraform-provider-brimble .`).
