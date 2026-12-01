@@ -178,11 +178,10 @@ type DatabaseEnvDefinition struct {
 }
 
 type DatabaseImage struct {
-	ID       string                  `json:"_id"`
-	Name     string                  `json:"name"`
-	Version  string                  `json:"version"`
-	Protocol string                  `json:"protocol"`
-	Envs     []DatabaseEnvDefinition `json:"envs"`
+	ID      string                  `json:"_id"`
+	Name    string                  `json:"name"`
+	Version string                  `json:"version"`
+	Envs    []DatabaseEnvDefinition `json:"envs"`
 }
 
 type NamedValue struct {

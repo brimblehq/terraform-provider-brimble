@@ -343,7 +343,7 @@ func availableEngines(images []client.DatabaseImage) string {
 }
 
 func databaseEnvironment(image client.DatabaseImage, name, password string, overrides map[string]string) []client.NamedValue {
-	neo4j := strings.Contains(strings.ToLower(image.Name), "neo4j") || strings.EqualFold(image.Protocol, "neo4j")
+	neo4j := strings.Contains(strings.ToLower(image.Name), "neo4j")
 	values := make([]client.NamedValue, 0, len(image.Envs))
 	for _, env := range image.Envs {
 		value, ok := overrides[env.Value]
