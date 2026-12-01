@@ -21,7 +21,7 @@ provider "brimble" {
 }
 ```
 
-The API key needs the `iac.manage` scope, plus the scopes for what you manage: `project.*`, `env.*`, `environment.*`, `storage.*`, `domain.*`, `volume.*`, `autoscaling.*` and `drain.*`. The provider checks for `iac.manage` before planning.
+The API key needs the `iac.manage` scope, plus the scopes for what you manage: `project.*`, `env.*`, `environment.*`, `storage.*`, `domain.*`, `volume.*`, `autoscaling.*`, `drain.*`, `networking.*` and `ratelimit.*`. The provider checks for `iac.manage` before planning.
 
 `api_url` (or `BRIMBLE_API_URL`) points the provider at another Core API, such as staging.
 
@@ -38,6 +38,9 @@ The API key needs the `iac.manage` scope, plus the scopes for what you manage: `
 | `brimble_log_drain_subscription` | Sends a service's logs to a drain. Import ID: `project_id/drain_id`. |
 | `brimble_database_user` | PostgreSQL, MySQL, MariaDB, MongoDB and ClickHouse. `password` is generated when left out; changing it replaces the user. Import ID: `database_id/user_id` (password not imported). |
 | `brimble_bucket_link` | Writes the bucket's `AWS_*` variables into a service's production environment; don't manage those names with `brimble_env_var`. Import ID: `bucket_id/project_id`. |
+| `brimble_networking` | One per service. Settings left out keep their values; destroy restores Brimble's defaults. A 503 means Brimble saved the settings but couldn't apply them at the CDN; apply again. Import ID: the service ID. |
+| `brimble_rate_limits` | One per service. `zones` replaces all zones; destroy clears them. Needs a plan with rate limiting, also to destroy. Import ID: the service ID. |
+| `brimble_config_file` | At most 20 per service; changes apply on the next deploy. `mount_path` is the full file path. Import ID: `project_id/file_id`. |
 | `brimble_database` | `engine` and `version` from the `brimble_database_engines` data source. `connection_string` is sensitive. TLS and PgBouncer can be turned on, not off. |
 | `brimble_bucket` | `force_destroy` deletes a bucket that still holds objects. |
 | `brimble_bucket_credential` | The secret is only available at creation, so credentials can't be imported. |

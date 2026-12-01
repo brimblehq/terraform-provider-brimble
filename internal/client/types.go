@@ -78,6 +78,7 @@ type Project struct {
 	ProvisionProgress *ProvisionProgress `json:"provisionProgress"`
 	Volume            *Volume            `json:"volume"`
 	VolumeMount       string             `json:"volumeMount"`
+	Framework         string             `json:"framework"`
 }
 
 type IacOwnership struct {
