@@ -26,16 +26,17 @@ import (
 )
 
 const (
-	deployTimeout   = 30 * time.Minute
-	defaultCPU      = 0.2
-	defaultMemory   = 0.5
-	defaultStorage  = 0.5
-	defaultType     = "web"
-	gitDocker       = "DOCKER"
-	dockerFramework = "docker"
-	portEnv         = "PORT"
-	minDiskSize     = 10
-	maxDiskSize     = 150
+	deployTimeout     = 30 * time.Minute
+	defaultCPU        = 0.2
+	defaultMemory     = 0.5
+	defaultStorage    = 0.5
+	defaultType       = "web"
+	gitDocker         = "DOCKER"
+	dockerFramework   = "docker"
+	portEnv           = "PORT"
+	minDiskSize       = 10
+	minPasswordLength = 6
+	maxDiskSize       = 150
 )
 
 var mountPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
@@ -104,6 +105,12 @@ type serviceModel struct {
 	PersistentDisk      *persistentDiskModel      `tfsdk:"persistent_disk"`
 	AutoscalingGroupID  types.String              `tfsdk:"autoscaling_group_id"`
 	AlertingEnabled     types.Bool                `tfsdk:"alerting_enabled"`
+	Maintenance         types.Bool                `tfsdk:"maintenance"`
+	PreviewDeployments  types.Bool                `tfsdk:"preview_deployments"`
+	PreviewBranches     types.String              `tfsdk:"preview_branch_pattern"`
+	CrossEnvironment    types.Bool                `tfsdk:"cross_environment_access"`
+	Password            types.String              `tfsdk:"password"`
+	PasswordProtected   types.Bool                `tfsdk:"password_protected"`
 	Domain              types.String              `tfsdk:"domain"`
 	InternalURL         types.String              `tfsdk:"internal_url"`
 	Status              types.String              `tfsdk:"status"`
@@ -256,7 +263,20 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 					"mount_path": schema.StringAttribute{Description: "Absolute path to mount it at.", Required: true},
 				},
 			},
-			"alerting_enabled":     optionalComputedBool("Send this service's alert rule notifications."),
+			"alerting_enabled":    optionalComputedBool("Send this service's alert rule notifications."),
+			"maintenance":         optionalComputedBool("Show a maintenance page instead of the service. Needs a paid plan, also to turn off."),
+			"preview_deployments": optionalComputedBool("Deploy a preview for each pull request."),
+			"preview_branch_pattern": schema.StringAttribute{
+				Description: "Regular expression of the branches that get previews. Leave out to preview every branch.",
+				Optional:    true,
+			},
+			"cross_environment_access": optionalComputedBool("Let services in other environments reach this one on the private network. Not for static sites."),
+			"password": schema.StringAttribute{
+				Description: "Password visitors must enter, at least 6 characters. Brimble doesn't return it, so only turning protection off outside Terraform is detected. Remove it to turn protection off. Needs a plan with password protection.",
+				Optional:    true,
+				Sensitive:   true,
+			},
+			"password_protected":   schema.BoolAttribute{Description: "Whether visitors need a password.", Computed: true},
 			"autoscaling_group_id": schema.StringAttribute{Description: "ID of a brimble_autoscaling_group to scale the service with.", Optional: true},
 			"domain":               schema.StringAttribute{Description: "Public URL of the service.", Computed: true},
 			"internal_url":         schema.StringAttribute{Description: "Address on Brimble's private network.", Computed: true},
@@ -295,8 +315,14 @@ func (r *serviceResource) ValidateConfig(ctx context.Context, req resource.Valid
 			resp.Diagnostics.AddAttributeError(path.Root("persistent_disk").AtName("size"), "Invalid disk size", "size must be between 10 and 150 GB.")
 		}
 	}
+	if !config.Password.IsNull() && !config.Password.IsUnknown() && len(config.Password.ValueString()) < minPasswordLength {
+		resp.Diagnostics.AddAttributeError(path.Root("password"), "Password too short", "password must be at least 6 characters.")
+	}
 	if config.Type.IsNull() || config.Type.IsUnknown() {
 		return
+	}
+	if config.Type.ValueString() == "static" && config.CrossEnvironment.ValueBool() {
+		resp.Diagnostics.AddAttributeError(path.Root("cross_environment_access"), "Static sites have no private address", "cross_environment_access only applies to services that run.")
 	}
 	if coreServiceType(config.Type.ValueString()) == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("type"), "Unknown service type", "type must be web, worker, static or mcp.")
@@ -365,6 +391,10 @@ func (r *serviceResource) Create(ctx context.Context, req resource.CreateRequest
 			return
 		}
 	}
+	resp.Diagnostics.Append(r.applySwitches(ctx, created.ID, plan, switchDefaults())...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	requested := plan.Type.ValueString()
 	_, diags := r.refresh(ctx, &plan)
@@ -421,6 +451,10 @@ func (r *serviceResource) Update(ctx context.Context, req resource.UpdateRequest
 			resp.Diagnostics.AddError("Unable to change alerting", err.Error())
 			return
 		}
+	}
+	resp.Diagnostics.Append(r.applySwitches(ctx, state.ID.ValueString(), plan, state)...)
+	if resp.Diagnostics.HasError() {
+		return
 	}
 	if volumeRemoved(plan, state) {
 		if err := r.client.DetachVolume(ctx, state.ID.ValueString()); err != nil {
@@ -512,6 +546,17 @@ func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) (boo
 	model.AutoscalingGroupID = optionalString(settings.AutoscalingGroup)
 	model.AlertingEnabled = types.BoolValue(settings.AlertingEnabled == nil || *settings.AlertingEnabled)
 	applyAttachedVolume(model, project)
+	model.Maintenance = types.BoolValue(project.Maintenance)
+	model.PreviewDeployments = types.BoolValue(project.PreviewDeploymentsEnabled)
+	model.CrossEnvironment = types.BoolValue(project.CrossEnvironmentAccess)
+	model.PreviewBranches = types.StringNull()
+	if project.PreviewBranchFilterEnabled {
+		model.PreviewBranches = optionalString(project.PreviewBranchPattern)
+	}
+	model.PasswordProtected = types.BoolValue(project.PasswordEnabled)
+	if !project.PasswordEnabled {
+		model.Password = types.StringNull()
+	}
 
 	if settings.Image != "" {
 		model.Image = types.StringValue(settings.Image)
@@ -528,6 +573,50 @@ func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) (boo
 		}
 	}
 	return true, diags
+}
+
+func switchDefaults() serviceModel {
+	return serviceModel{
+		Maintenance:        types.BoolValue(false),
+		PreviewDeployments: types.BoolValue(false),
+		CrossEnvironment:   types.BoolValue(false),
+		PreviewBranches:    types.StringNull(),
+		Password:           types.StringNull(),
+	}
+}
+
+func (r *serviceResource) applySwitches(ctx context.Context, projectID string, plan, state serviceModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if on := changedBool(plan.Maintenance, state.Maintenance); on != nil {
+		if err := r.client.SetMaintenance(ctx, projectID, *on); err != nil {
+			diags.AddError("Unable to change maintenance mode", err.Error())
+			return diags
+		}
+	}
+	if on := changedBool(plan.PreviewDeployments, state.PreviewDeployments); on != nil {
+		if err := r.client.SetPreviewDeployments(ctx, projectID, *on); err != nil {
+			diags.AddError("Unable to change preview deployments", err.Error())
+			return diags
+		}
+	}
+	if !plan.PreviewBranches.Equal(state.PreviewBranches) {
+		if err := r.client.SetPreviewBranchFilter(ctx, projectID, plan.PreviewBranches.ValueString()); err != nil {
+			diags.AddError("Unable to change the preview branch filter", err.Error())
+			return diags
+		}
+	}
+	if on := changedBool(plan.CrossEnvironment, state.CrossEnvironment); on != nil {
+		if err := r.client.SetCrossEnvironmentAccess(ctx, projectID, *on); err != nil {
+			diags.AddError("Unable to change cross-environment access", err.Error())
+			return diags
+		}
+	}
+	if !plan.Password.Equal(state.Password) {
+		if err := r.client.SetPasswordProtection(ctx, projectID, plan.Password.ValueString()); err != nil {
+			diags.AddError("Unable to change password protection", err.Error())
+		}
+	}
+	return diags
 }
 
 func applyAttachedVolume(model *serviceModel, project client.Project) {

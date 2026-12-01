@@ -498,6 +498,85 @@ func TestDatabaseUserAndBucketLinkEndpoints(t *testing.T) {
 	}
 }
 
+func TestNetworkingRateLimitAndConfigFileEndpoints(t *testing.T) {
+	c, recorded := testServer(t, map[string]string{
+		"GET /v1/networking/p1":                  `{"message":"ok","data":{"settings":{"id":"n1","cache":{"purgeOnDeploy":true},"responseRules":{"xFrameOptions":"DENY"},"firewall":{"pathBlocking":true}},"hosts":[]}}`,
+		"PATCH /v1/networking/p1":                `{"message":"ok","data":{"settings":{"responseRules":{"hstsEnabled":true}},"hosts":[],"sync":{"synced":false}}}`,
+		"GET /v1/ratelimits/p1":                  `{"message":"ok","data":{"project":"p1","enabled":true,"zones":[{"_id":"z1","name":"login","key":"ip.src","window":"60s","events":10,"matcher":{"methods":["POST"],"paths":[]},"ipv4Prefix":32}]}}`,
+		"PATCH /v1/ratelimits/p1":                `{"message":"ok","data":{"project":"p1","enabled":false,"zones":[]}}`,
+		"POST /v1/projects/p1/config-files":      `{"message":"ok","data":{"id":"f1","name":"a.conf","mountPath":"/etc/a.conf","visibility":"secret","size":1,"contentMasked":true}}`,
+		"GET /v1/projects/p1/config-files/f1":    `{"message":"ok","data":{"id":"f1","content":"x","contentMasked":false}}`,
+		"PATCH /v1/projects/p1/config-files/f1":  `{"message":"ok","data":{"id":"f1","visibility":"public"}}`,
+		"DELETE /v1/projects/p1/config-files/f1": `{"message":"ok","data":{"success":true}}`,
+	})
+	ctx := context.Background()
+
+	settings, err := c.GetNetworking(ctx, "p1")
+	if err != nil || !settings.Cache.PurgeOnDeploy || settings.ResponseRules.XFrameOptions != "DENY" || !settings.Firewall.PathBlocking {
+		t.Fatalf("settings = %+v, %v", settings, err)
+	}
+	saved, err := c.UpdateNetworking(ctx, "p1", NetworkSettings{})
+	if err != nil || !saved.ResponseRules.HSTSEnabled {
+		t.Fatalf("saved = %+v, %v", saved, err)
+	}
+	limits, err := c.GetRateLimits(ctx, "p1")
+	if err != nil || *limits.Zones[0].IPv4Prefix != 32 || limits.Zones[0].IPv6Prefix != nil || limits.Zones[0].Matcher.Methods[0] != "POST" {
+		t.Fatalf("limits = %+v, %v", limits, err)
+	}
+	updated, err := c.UpdateRateLimits(ctx, "p1", RateLimits{Zones: []RateLimitZone{}})
+	if err != nil || updated.Enabled {
+		t.Fatalf("updated = %+v, %v", updated, err)
+	}
+	content := "x"
+	file, err := c.CreateConfigFile(ctx, "p1", ConfigFileRequest{Name: "a.conf", MountPath: "/etc/a.conf", Content: &content})
+	if err != nil || file.MountPath != "/etc/a.conf" || file.Content != "" {
+		t.Fatalf("file = %+v, %v", file, err)
+	}
+	revealed, err := c.GetConfigFile(ctx, "p1", "f1")
+	if err != nil || revealed.Content != "x" {
+		t.Fatalf("revealed = %+v, %v", revealed, err)
+	}
+	if _, err := c.UpdateConfigFile(ctx, "p1", "f1", ConfigFileRequest{Visibility: "public"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteConfigFile(ctx, "p1", "f1"); err != nil {
+		t.Fatal(err)
+	}
+	if (*recorded)[3].Body != `{"enabled":false,"zones":[]}` || (*recorded)[5].Query != "reveal=true" || (*recorded)[6].Body != `{"visibility":"public"}` {
+		t.Fatalf("requests = %+v", *recorded)
+	}
+}
+
+func TestSwitchEndpoints(t *testing.T) {
+	ok := `{"message":"ok","data":{"id":"p1"}}`
+	c, recorded := testServer(t, map[string]string{
+		"PUT /v1/projects/maintenance/p1":              ok,
+		"PUT /v1/projects/preview-deployments/p1":      ok,
+		"PUT /v1/projects/cross-environment-access/p1": ok,
+		"PUT /v1/projects/preview-branch-filter/p1":    ok,
+		"PUT /v1/projects/password-protect/p1":         ok,
+	})
+	ctx := context.Background()
+
+	for _, err := range []error{
+		c.SetMaintenance(ctx, "p1", true),
+		c.SetPreviewDeployments(ctx, "p1", false),
+		c.SetCrossEnvironmentAccess(ctx, "p1", true),
+		c.SetPreviewBranchFilter(ctx, "p1", ""),
+		c.SetPasswordProtection(ctx, "p1", "secret1"),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	bodies := []string{`{"maintenance":true}`, `{"enabled":false}`, `{"enabled":true}`, `{"enabled":false}`, `{"passwordEnabled":true,"password":"secret1"}`}
+	for index, body := range bodies {
+		if (*recorded)[index].Body != body {
+			t.Fatalf("request %d body = %s", index, (*recorded)[index].Body)
+		}
+	}
+}
+
 func TestRegionsReportsErrors(t *testing.T) {
 	c, _ := testServer(t, map[string]string{})
 	if _, err := c.Regions(context.Background()); !IsNotFound(err) {

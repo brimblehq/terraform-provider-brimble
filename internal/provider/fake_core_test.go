@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,17 @@ type fakeProject struct {
 	logs          []client.DeployLog
 	volumeID      string
 	volumeMount   string
+	framework     string
+	maintenance   bool
+	previews      bool
+	branchFilter  string
+	crossEnv      bool
+	password      string
+}
+
+type fakeConfigFile struct {
+	projectID string
+	file      client.ConfigFile
 }
 
 type fakeDatabase struct {
@@ -90,11 +102,20 @@ type fakeCore struct {
 	skipLinkEnv                     bool
 	hideNewLinks                    bool
 	failDecryptAfterUserCreate      bool
+	networking                      map[string]*client.NetworkSettings
+	failNetworkSync                 bool
+	rateLimits                      map[string]*client.RateLimits
+	noRateLimitPlan                 bool
+	configFiles                     map[string]*fakeConfigFile
+	projectStatusAfterNetworkRead   int
+	sawNetworkingRead               bool
+	sawSettingsRead                 bool
+	freePlan                        bool
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
-	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}, volumes: map[string]*client.Volume{}, groups: map[string]*client.AutoscalingGroup{}, alertRules: map[string]*client.AlertRule{}, drains: map[string]*client.LogDrain{}, subscriptions: map[string]bool{}, databaseUsers: map[string]*client.DatabaseUser{}, links: map[string][]client.LinkedProject{}}
+	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}, volumes: map[string]*client.Volume{}, groups: map[string]*client.AutoscalingGroup{}, alertRules: map[string]*client.AlertRule{}, drains: map[string]*client.LogDrain{}, subscriptions: map[string]bool{}, databaseUsers: map[string]*client.DatabaseUser{}, links: map[string][]client.LinkedProject{}, networking: map[string]*client.NetworkSettings{}, rateLimits: map[string]*client.RateLimits{}, configFiles: map[string]*fakeConfigFile{}}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
 	return core
@@ -188,12 +209,21 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 	case "POST /v1/projects":
 		f.createProject(w, r)
 	case "GET /v1/projects/:id":
+		if f.projectStatusAfterNetworkRead != 0 && f.sawNetworkingRead && f.sawSettingsRead {
+			status := f.projectStatusAfterNetworkRead
+			f.projectStatusAfterNetworkRead = 0
+			f.sawNetworkingRead = false
+			f.sawSettingsRead = false
+			reply(w, status, "Project unavailable", nil)
+			return
+		}
 		project, ok := f.project(w, parts[2])
 		if !ok {
 			return
 		}
 		reply(w, http.StatusOK, "ok", f.projectView(project))
 	case "GET /v1/projects/:id/settings":
+		f.sawSettingsRead = f.projectStatusAfterNetworkRead != 0
 		project, ok := f.project(w, parts[2])
 		if !ok {
 			return
@@ -728,6 +758,147 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, http.StatusOK, "ok", f.links[bucket.bucket.ID])
+	case "GET /v1/networking/:id":
+		project, ok := f.project(w, parts[2])
+		if !ok {
+			return
+		}
+		f.sawNetworkingRead = f.projectStatusAfterNetworkRead != 0
+		reply(w, http.StatusOK, "ok", map[string]client.NetworkSettings{"settings": *f.networkSettings(project, parts[2])})
+	case "PATCH /v1/networking/:id":
+		project, ok := f.project(w, parts[2])
+		if !ok {
+			return
+		}
+		settings := f.networkSettings(project, parts[2])
+		f.decode(r, settings)
+		if f.failNetworkSync {
+			f.failNetworkSync = false
+			reply(w, http.StatusServiceUnavailable, "Network settings could not be applied. Please try again.", nil)
+			return
+		}
+		reply(w, http.StatusOK, "ok", map[string]client.NetworkSettings{"settings": *settings})
+	case "GET /v1/ratelimits/:id":
+		if _, ok := f.project(w, parts[2]); !ok {
+			return
+		}
+		reply(w, http.StatusOK, "ok", f.rateLimitSettings(parts[2]))
+	case "PATCH /v1/ratelimits/:id":
+		if _, ok := f.project(w, parts[2]); !ok {
+			return
+		}
+		if f.noRateLimitPlan {
+			reply(w, http.StatusPaymentRequired, "This feature is not available for your subscription. Please upgrade your plan.", nil)
+			return
+		}
+		var body client.RateLimits
+		f.decode(r, &body)
+		limits := f.rateLimitSettings(parts[2])
+		limits.Enabled = body.Enabled
+		limits.Zones = body.Zones
+		for index := range limits.Zones {
+			matcher := &limits.Zones[index].Matcher
+			for position, method := range matcher.Methods {
+				matcher.Methods[position] = strings.ToUpper(method)
+			}
+			for position, route := range matcher.Paths {
+				if !strings.HasPrefix(route, "/") {
+					matcher.Paths[position] = "/" + route
+				}
+			}
+		}
+		reply(w, http.StatusOK, "ok", limits)
+	case "POST /v1/projects/:id/config-files":
+		if _, ok := f.project(w, parts[2]); !ok {
+			return
+		}
+		var body client.ConfigFileRequest
+		f.decode(r, &body)
+		file := &fakeConfigFile{projectID: parts[2], file: client.ConfigFile{ID: f.id("file"), Name: body.Name, MountPath: resolveMountPath(body.MountPath, body.Name), Visibility: "secret", Content: valueOf(body.Content)}}
+		if body.Visibility == "public" {
+			file.file.Visibility = "public"
+		}
+		f.configFiles[file.file.ID] = file
+		reply(w, http.StatusCreated, "ok", maskedFile(file.file))
+	case "GET /v1/projects/:id/config-files/:id":
+		file, ok := f.configFiles[parts[4]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Config file not found", nil)
+			return
+		}
+		if r.URL.Query().Get("reveal") == "true" {
+			reply(w, http.StatusOK, "ok", file.file)
+			return
+		}
+		reply(w, http.StatusOK, "ok", maskedFile(file.file))
+	case "PATCH /v1/projects/:id/config-files/:id":
+		file, ok := f.configFiles[parts[4]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Config file not found", nil)
+			return
+		}
+		var body client.ConfigFileRequest
+		f.decode(r, &body)
+		file.file.Name = body.Name
+		file.file.MountPath = resolveMountPath(body.MountPath, body.Name)
+		file.file.Visibility = body.Visibility
+		if body.Content != nil {
+			file.file.Content = *body.Content
+			reply(w, http.StatusOK, "ok", file.file)
+			return
+		}
+		reply(w, http.StatusOK, "ok", maskedFile(file.file))
+	case "DELETE /v1/projects/:id/config-files/:id":
+		if _, ok := f.configFiles[parts[4]]; !ok {
+			reply(w, http.StatusNotFound, "Config file not found", nil)
+			return
+		}
+		delete(f.configFiles, parts[4])
+		reply(w, http.StatusOK, "ok", map[string]bool{"success": true})
+	case "PUT /v1/projects/maintenance/:id", "PUT /v1/projects/password-protect/:id":
+		project, ok := f.project(w, parts[3])
+		if !ok {
+			return
+		}
+		if f.freePlan {
+			reply(w, http.StatusPaymentRequired, "This feature is not available for your subscription. Please upgrade your plan.", nil)
+			return
+		}
+		var body struct {
+			Maintenance     bool   `json:"maintenance"`
+			PasswordEnabled bool   `json:"passwordEnabled"`
+			Password        string `json:"password"`
+		}
+		f.decode(r, &body)
+		if parts[2] == "maintenance" {
+			project.maintenance = body.Maintenance
+		} else {
+			project.password = body.Password
+		}
+		reply(w, http.StatusOK, "ok", map[string]string{"id": parts[3]})
+	case "PUT /v1/projects/preview-deployments/:id", "PUT /v1/projects/cross-environment-access/:id", "PUT /v1/projects/preview-branch-filter/:id":
+		project, ok := f.project(w, parts[3])
+		if !ok {
+			return
+		}
+		var body struct {
+			Enabled bool   `json:"enabled"`
+			Pattern string `json:"pattern"`
+		}
+		f.decode(r, &body)
+		switch parts[2] {
+		case "preview-deployments":
+			project.previews = body.Enabled
+		case "cross-environment-access":
+			if project.settings.ServiceType == "static" {
+				reply(w, http.StatusBadRequest, "Static sites have no internal URL to open up", nil)
+				return
+			}
+			project.crossEnv = body.Enabled
+		default:
+			project.branchFilter = body.Pattern
+		}
+		reply(w, http.StatusOK, "ok", map[string]string{"id": parts[3]})
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -746,6 +917,8 @@ var routeWords = map[string]bool{
 	"environments": true, "envs": true, "domains": true, "decrypt": true, "access": true,
 	"volumes": true, "volume": true, "detach": true, "autoscaling": true, "alert-rules": true, "alerting": true,
 	"drains": true, "subscription": true, "users": true, "link-projects": true, "unlink-projects": true, "linked-projects": true,
+	"networking": true, "ratelimits": true, "config-files": true,
+	"maintenance": true, "preview-deployments": true, "preview-branch-filter": true, "cross-environment-access": true, "password-protect": true,
 }
 
 func routePattern(path string) string {
@@ -1006,6 +1179,43 @@ func applyDrainBody(drain *client.LogDrain, body client.LogDrainRequest) {
 	}
 }
 
+func (f *fakeCore) networkSettings(project *fakeProject, projectID string) *client.NetworkSettings {
+	settings, ok := f.networking[projectID]
+	if !ok {
+		settings = &client.NetworkSettings{
+			Cache:         client.NetworkCache{PurgeOnDeploy: true},
+			ResponseRules: client.NetworkResponseRules{XFrameOptions: "DENY", XContentTypeOptions: "nosniff", XRobotsTag: "index, follow"},
+			Firewall:      client.NetworkFirewall{PathBlocking: true, BrowserIntegrityCheck: true, WordpressProtection: strings.Contains(project.framework, "wordpress")},
+		}
+		f.networking[projectID] = settings
+	}
+	return settings
+}
+
+func (f *fakeCore) rateLimitSettings(projectID string) *client.RateLimits {
+	limits, ok := f.rateLimits[projectID]
+	if !ok {
+		limits = &client.RateLimits{Enabled: true, Zones: []client.RateLimitZone{}}
+		f.rateLimits[projectID] = limits
+	}
+	return limits
+}
+
+func resolveMountPath(mountPath, name string) string {
+	resolved := strings.ReplaceAll(mountPath, "//", "/")
+	if strings.HasSuffix(resolved, "/") || (filepath.Ext(resolved) == "" && filepath.Ext(name) != "") {
+		return strings.TrimSuffix(resolved, "/") + "/" + filepath.Base(name)
+	}
+	return resolved
+}
+
+func maskedFile(file client.ConfigFile) client.ConfigFile {
+	if file.Visibility == "secret" {
+		file.Content = ""
+	}
+	return file
+}
+
 func (f *fakeCore) detach(project *fakeProject) {
 	if volume, ok := f.volumes[project.volumeID]; ok {
 		volume.AttachedProjectID = ""
@@ -1023,14 +1233,21 @@ func valueOf(value *string) string {
 
 func (f *fakeCore) projectView(project *fakeProject) client.Project {
 	view := client.Project{
-		ID:            project.settings.ID,
-		Name:          project.settings.Name,
-		Status:        project.status,
-		ServiceType:   project.settings.ServiceType,
-		EnvironmentID: project.environmentID,
-		Domain:        "https://" + project.settings.Name + ".brimble.app",
-		InternalURL:   project.settings.Name + ".internal:8000",
-		VolumeMount:   project.volumeMount,
+		ID:                         project.settings.ID,
+		Name:                       project.settings.Name,
+		Status:                     project.status,
+		ServiceType:                project.settings.ServiceType,
+		EnvironmentID:              project.environmentID,
+		Domain:                     "https://" + project.settings.Name + ".brimble.app",
+		InternalURL:                project.settings.Name + ".internal:8000",
+		VolumeMount:                project.volumeMount,
+		Framework:                  project.framework,
+		Maintenance:                project.maintenance,
+		PreviewDeploymentsEnabled:  project.previews,
+		PreviewBranchFilterEnabled: project.branchFilter != "",
+		PreviewBranchPattern:       project.branchFilter,
+		CrossEnvironmentAccess:     project.crossEnv,
+		PasswordEnabled:            project.password != "",
 	}
 	if volume, ok := f.volumes[project.volumeID]; ok {
 		view.Volume = volume

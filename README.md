@@ -21,7 +21,7 @@ provider "brimble" {
 }
 ```
 
-The API key needs the `iac.manage` scope, plus the scopes for what you manage: `project.*`, `env.*`, `environment.*`, `storage.*`, `domain.*`, `volume.*`, `autoscaling.*` and `drain.*`. The provider checks for `iac.manage` before planning.
+The API key needs the `iac.manage` scope, plus the scopes for what you manage: `project.*`, `env.*`, `environment.*`, `storage.*`, `domain.*`, `volume.*`, `autoscaling.*`, `drain.*`, `networking.*` and `ratelimit.*`. The provider checks for `iac.manage` before planning.
 
 `api_url` (or `BRIMBLE_API_URL`) points the provider at another Core API, such as staging.
 
@@ -30,7 +30,7 @@ The API key needs the `iac.manage` scope, plus the scopes for what you manage: `
 | Resource | Notes |
 | --- | --- |
 | `brimble_environment` | |
-| `brimble_service` | From `image` or `repository`. Changes deploy only when they need a new deployment; set `deploy_on_change = false` to save without deploying. Attach a `volume`, or let Brimble create a `persistent_disk` (grows, never shrinks); volume changes always deploy. To swap volumes, remove the block and apply first. |
+| `brimble_service` | From `image` or `repository`. Changes deploy only when they need a new deployment; set `deploy_on_change = false` to save without deploying. Attach a `volume`, or let Brimble create a `persistent_disk` (grows, never shrinks); volume changes always deploy. To swap volumes, remove the block and apply first. Also sets `maintenance`, `preview_deployments`, `preview_branch_pattern`, `cross_environment_access` and `password` (write-only; remove it to turn protection off). Maintenance and password protection need a paid plan, also to turn off. |
 | `brimble_volume` | Every attribute replaces the volume. It can't be deleted while a service uses it. |
 | `brimble_autoscaling_group` | Shared by services through `autoscaling_group_id`. Changing a group redeploys every service using it; it can't be deleted while one does. |
 | `brimble_alert_rule` | At most 10 per service. `channel_ids` only with `channel_mode = "specific_channels"`. Import ID: `project_id/rule_id`. Turn a service's notifications off with `brimble_service.alerting_enabled`. |
@@ -38,6 +38,9 @@ The API key needs the `iac.manage` scope, plus the scopes for what you manage: `
 | `brimble_log_drain_subscription` | Sends a service's logs to a drain. Import ID: `project_id/drain_id`. |
 | `brimble_database_user` | PostgreSQL, MySQL, MariaDB, MongoDB and ClickHouse. `password` is generated when left out; changing it replaces the user. Import ID: `database_id/user_id` (password not imported). |
 | `brimble_bucket_link` | Writes the bucket's `AWS_*` variables into a service's production environment; don't manage those names with `brimble_env_var`. Import ID: `bucket_id/project_id`. |
+| `brimble_networking` | One per service. Settings left out keep their values; destroy restores Brimble's defaults. A 503 means Brimble saved the settings but couldn't apply them at the CDN; apply again. Import ID: the service ID. |
+| `brimble_rate_limits` | One per service. `zones` replaces all zones; destroy clears them. Needs a plan with rate limiting, also to destroy. Import ID: the service ID. |
+| `brimble_config_file` | At most 20 per service; changes apply on the next deploy. `mount_path` is the full file path. Import ID: `project_id/file_id`. |
 | `brimble_database` | `engine` and `version` from the `brimble_database_engines` data source. `connection_string` is sensitive. TLS and PgBouncer can be turned on, not off. |
 | `brimble_bucket` | `force_destroy` deletes a bucket that still holds objects. |
 | `brimble_bucket_credential` | The secret is only available at creation, so credentials can't be imported. |
