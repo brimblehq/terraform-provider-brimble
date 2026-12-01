@@ -15,10 +15,16 @@ A managed database, such as PostgreSQL, MySQL, MongoDB or Redis.
 ```terraform
 data "brimble_database_engines" "all" {}
 
+data "brimble_regions" "all" {}
+
+locals {
+  database_region = [for region in data.brimble_regions.all.items : region.id if region.type == "database" && region.available][0]
+}
+
 resource "brimble_database" "db" {
   name           = "app-db"
   environment_id = brimble_environment.production.id
-  region         = data.brimble_regions.all.items[0].id
+  region         = local.database_region
   engine         = "postgresql"
   version        = "17"
   allowed_ips    = ["203.0.113.0/24"]
@@ -30,7 +36,7 @@ resource "brimble_database" "db" {
 
 ### Required
 
-- `engine` (String) Engine, such as postgresql. See the brimble_database_engines data source. Changing it replaces the database.
+- `engine` (String) Engine, such as postgresql; case doesn't matter. See the brimble_database_engines data source. Changing it to another engine replaces the database.
 - `environment_id` (String) ID of the environment. Changing it replaces the database.
 - `name` (String) Name of the database, 3 to 63 letters, digits or dashes.
 - `region` (String) ID of the region. Changing it replaces the database.

@@ -13,6 +13,11 @@ func acceptanceConfig(suffix, startCommand, cpu, deployOnChange string) string {
 	return `
 data "brimble_regions" "all" {}
 
+locals {
+  web_region      = [for region in data.brimble_regions.all.items : region.id if region.type == "web" && region.available][0]
+  database_region = [for region in data.brimble_regions.all.items : region.id if region.type == "database" && region.available][0]
+}
+
 data "brimble_storage_regions" "all" {}
 
 resource "brimble_environment" "acc" {
@@ -22,7 +27,7 @@ resource "brimble_environment" "acc" {
 resource "brimble_database" "db" {
   name           = "acc-db-` + suffix + `"
   environment_id = brimble_environment.acc.id
-  region         = data.brimble_regions.all.items[0].id
+  region         = local.database_region
   engine         = "postgresql"
   version        = "17"
 }
@@ -30,7 +35,7 @@ resource "brimble_database" "db" {
 resource "brimble_service" "web" {
   name             = "acc-web-` + suffix + `"
   environment_id   = brimble_environment.acc.id
-  region           = data.brimble_regions.all.items[0].id
+  region           = local.web_region
   image            = "nginx:1.27"
   port             = 80
   start_command    = "` + startCommand + `"
@@ -121,6 +126,11 @@ func projectSettingsConfig(suffix string, values projectSettingsValues) string {
 	return `
 data "brimble_regions" "all" {}
 
+locals {
+  web_region      = [for region in data.brimble_regions.all.items : region.id if region.type == "web" && region.available][0]
+  database_region = [for region in data.brimble_regions.all.items : region.id if region.type == "database" && region.available][0]
+}
+
 resource "brimble_environment" "acc" {
   name = "accps-` + suffix + `"
 }
@@ -136,7 +146,7 @@ resource "brimble_autoscaling_group" "web" {
 resource "brimble_service" "web" {
   name                 = "accps-web-` + suffix + `"
   environment_id       = brimble_environment.acc.id
-  region               = data.brimble_regions.all.items[0].id
+  region               = local.web_region
   image                = "nginx:1.27"
   port                 = 80
   autoscaling_group_id = brimble_autoscaling_group.web.id
@@ -170,7 +180,7 @@ resource "brimble_log_drain_subscription" "web" {
 resource "brimble_database" "db" {
   name           = "accps-db-` + suffix + `"
   environment_id = brimble_environment.acc.id
-  region         = data.brimble_regions.all.items[0].id
+  region         = local.database_region
   engine         = "postgresql"
   version        = "17"
 }

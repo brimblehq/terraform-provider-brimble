@@ -16,13 +16,13 @@ A persistent disk. Attach it to a service with the service's volume block. A vol
 resource "brimble_volume" "data" {
   name   = "web-data"
   size   = 20
-  region = data.brimble_regions.all.items[0].id
+  region = local.web_region
 }
 
 resource "brimble_service" "web" {
   name           = "web"
   environment_id = brimble_environment.production.id
-  region         = data.brimble_regions.all.items[0].id
+  region         = local.web_region
   image          = "nginx:1.27"
 
   volume = {
