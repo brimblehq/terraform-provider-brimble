@@ -1,0 +1,59 @@
+# Terraform provider for Brimble
+
+Manage Brimble environments, services, databases, buckets, environment variables and domains with Terraform.
+
+Resources Terraform creates or imports are marked as managed by infrastructure as code (IaC). Brimble then shows them as read-only in the dashboard and blocks brimble.toml from changing them.
+
+## Configure
+
+```hcl
+terraform {
+  required_providers {
+    brimble = {
+      source = "brimblehq/brimble"
+    }
+  }
+}
+
+provider "brimble" {
+  api_key = var.brimble_api_key # or BRIMBLE_API_KEY
+  team_id = var.brimble_team_id # optional, or BRIMBLE_TEAM_ID
+}
+```
+
+The API key needs the `iac.manage` scope, plus the scopes for what you manage: `project.*`, `env.*`, `environment.*`, `storage.*` and `domain.*`. The provider checks for `iac.manage` before planning.
+
+`api_url` (or `BRIMBLE_API_URL`) points the provider at another Core API, such as staging.
+
+## Resources
+
+| Resource | Notes |
+| --- | --- |
+| `brimble_environment` | |
+| `brimble_service` | From `image` or `repository`. Changes deploy only when they need a new deployment; set `deploy_on_change = false` to save without deploying. |
+| `brimble_database` | `engine` and `version` from the `brimble_database_engines` data source. `connection_string` is sensitive. TLS and PgBouncer can be turned on, not off. |
+| `brimble_bucket` | `force_destroy` deletes a bucket that still holds objects. |
+| `brimble_bucket_credential` | The secret is only available at creation, so credentials can't be imported. |
+| `brimble_env_var` | `PORT` belongs to `brimble_service.port`. Import ID: `project_id/environment/name`. |
+| `brimble_domain` | `dns_records` lists the records to create at your DNS provider. Import ID: the domain name. |
+
+Data sources: `brimble_regions`, `brimble_storage_regions`, `brimble_database_engines`, `brimble_environment`, `brimble_service`.
+
+A full stack is in [`examples/main.tf`](examples/main.tf).
+
+## Develop
+
+```sh
+go test ./internal/...
+```
+
+Tests run the Terraform CLI against an in-memory fake of the Brimble API. CI requires 100% coverage of `internal/...`.
+
+Acceptance tests run against a real workspace and create billable resources:
+
+```sh
+TF_ACC=1 BRIMBLE_API_KEY=... BRIMBLE_API_URL=https://... BRIMBLE_TEAM_ID=... \
+  go test ./internal/provider -run Acceptance -timeout 60m
+```
+
+To try a local build, add a `dev_overrides` entry for `brimblehq/brimble` to your Terraform CLI configuration that points at the directory holding the built binary (`go build -o <dir>/terraform-provider-brimble .`).
