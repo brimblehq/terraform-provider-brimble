@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -33,7 +34,11 @@ const (
 	gitDocker       = "DOCKER"
 	dockerFramework = "docker"
 	portEnv         = "PORT"
+	minDiskSize     = 10
+	maxDiskSize     = 150
 )
+
+var mountPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
 
 type serviceResource struct {
 	client *client.Client
@@ -49,6 +54,16 @@ type repositoryModel struct {
 type registryCredentialsModel struct {
 	Username types.String `tfsdk:"username"`
 	Token    types.String `tfsdk:"token"`
+}
+
+type serviceVolumeModel struct {
+	ID        types.String `tfsdk:"id"`
+	MountPath types.String `tfsdk:"mount_path"`
+}
+
+type persistentDiskModel struct {
+	Size      types.Int64  `tfsdk:"size"`
+	MountPath types.String `tfsdk:"mount_path"`
 }
 
 type cronModel struct {
@@ -85,6 +100,9 @@ type serviceModel struct {
 	BuildCache          types.Bool                `tfsdk:"build_cache"`
 	BuildHealthCheck    types.Bool                `tfsdk:"build_health_check"`
 	DeployOnChange      types.Bool                `tfsdk:"deploy_on_change"`
+	Volume              *serviceVolumeModel       `tfsdk:"volume"`
+	PersistentDisk      *persistentDiskModel      `tfsdk:"persistent_disk"`
+	AutoscalingGroupID  types.String              `tfsdk:"autoscaling_group_id"`
 	Domain              types.String              `tfsdk:"domain"`
 	InternalURL         types.String              `tfsdk:"internal_url"`
 	Status              types.String              `tfsdk:"status"`
@@ -221,9 +239,26 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Computed:    true,
 				Default:     booldefault.StaticBool(true),
 			},
-			"domain":       schema.StringAttribute{Description: "Public URL of the service.", Computed: true},
-			"internal_url": schema.StringAttribute{Description: "Address on Brimble's private network.", Computed: true},
-			"status":       schema.StringAttribute{Description: "Current status, such as ACTIVE.", Computed: true},
+			"volume": schema.SingleNestedAttribute{
+				Description: "Attach a brimble_volume. Changes deploy the service. To swap volumes, remove the block and apply first.",
+				Optional:    true,
+				Attributes: map[string]schema.Attribute{
+					"id":         schema.StringAttribute{Description: "ID of the volume, in the service's region.", Required: true},
+					"mount_path": schema.StringAttribute{Description: "Absolute path to mount it at.", Required: true},
+				},
+			},
+			"persistent_disk": schema.SingleNestedAttribute{
+				Description: "A volume Brimble creates for this service. It can grow, not shrink. Changes deploy the service.",
+				Optional:    true,
+				Attributes: map[string]schema.Attribute{
+					"size":       schema.Int64Attribute{Description: "Size in GB, 10 to 150.", Required: true},
+					"mount_path": schema.StringAttribute{Description: "Absolute path to mount it at.", Required: true},
+				},
+			},
+			"autoscaling_group_id": schema.StringAttribute{Description: "ID of a brimble_autoscaling_group to scale the service with.", Optional: true},
+			"domain":               schema.StringAttribute{Description: "Public URL of the service.", Computed: true},
+			"internal_url":         schema.StringAttribute{Description: "Address on Brimble's private network.", Computed: true},
+			"status":               schema.StringAttribute{Description: "Current status, such as ACTIVE.", Computed: true},
 		},
 	}
 }
@@ -246,11 +281,50 @@ func (r *serviceResource) ValidateConfig(ctx context.Context, req resource.Valid
 	if config.RegistryCredentials != nil && !hasImage {
 		resp.Diagnostics.AddAttributeError(path.Root("registry_credentials"), "Registry credentials need an image", "registry_credentials only applies to image services.")
 	}
+	if config.Volume != nil && config.PersistentDisk != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("persistent_disk"), "Choose one volume", "Set either volume or persistent_disk.")
+	}
+	if config.Volume != nil {
+		validateMountPath(config.Volume.MountPath, path.Root("volume").AtName("mount_path"), resp)
+	}
+	if config.PersistentDisk != nil {
+		validateMountPath(config.PersistentDisk.MountPath, path.Root("persistent_disk").AtName("mount_path"), resp)
+		if size := config.PersistentDisk.Size.ValueInt64(); !config.PersistentDisk.Size.IsUnknown() && (size < minDiskSize || size > maxDiskSize) {
+			resp.Diagnostics.AddAttributeError(path.Root("persistent_disk").AtName("size"), "Invalid disk size", "size must be between 10 and 150 GB.")
+		}
+	}
 	if config.Type.IsNull() || config.Type.IsUnknown() {
 		return
 	}
 	if coreServiceType(config.Type.ValueString()) == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("type"), "Unknown service type", "type must be web, worker, static or mcp.")
+	}
+}
+
+func validateMountPath(value types.String, at path.Path, resp *resource.ValidateConfigResponse) {
+	if value.IsUnknown() || mountPathPattern.MatchString(value.ValueString()) {
+		return
+	}
+	resp.Diagnostics.AddAttributeError(at, "Invalid mount path", "Use an absolute path other than /, made of letters, digits, '.', '_', '-' and '/'.")
+}
+
+func (r *serviceResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state serviceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	switch {
+	case state.Volume != nil && plan.PersistentDisk != nil, state.PersistentDisk != nil && plan.Volume != nil:
+		resp.Diagnostics.AddAttributeError(path.Root("volume"), "Detach the current volume first", "Remove the volume or persistent_disk block and apply, then add the new one.")
+	case state.Volume != nil && plan.Volume != nil && !plan.Volume.ID.IsUnknown() && !plan.Volume.ID.Equal(state.Volume.ID):
+		resp.Diagnostics.AddAttributeError(path.Root("volume").AtName("id"), "Detach the current volume first", "Remove the volume block and apply, then add the new one.")
+	case state.PersistentDisk != nil && plan.PersistentDisk != nil && plan.PersistentDisk.Size.ValueInt64() < state.PersistentDisk.Size.ValueInt64():
+		resp.Diagnostics.AddAttributeError(path.Root("persistent_disk").AtName("size"), "Disks can't shrink", fmt.Sprintf("The disk is %d GB. Choose that size or more.", state.PersistentDisk.Size.ValueInt64()))
 	}
 }
 
@@ -331,6 +405,12 @@ func (r *serviceResource) Update(ctx context.Context, req resource.UpdateRequest
 	if result.Deployed {
 		if err := r.waitForDeploy(ctx, state.ID.ValueString(), result.LogID); err != nil {
 			resp.Diagnostics.AddError("Service deploy failed", err.Error())
+			return
+		}
+	}
+	if volumeRemoved(plan, state) {
+		if err := r.client.DetachVolume(ctx, state.ID.ValueString()); err != nil {
+			resp.Diagnostics.AddError("Unable to detach the volume", err.Error())
 			return
 		}
 	}
@@ -415,6 +495,8 @@ func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) (boo
 	model.Status = types.StringValue(project.Status)
 
 	model.WatchPaths = stringListValue(settings.WatchPaths)
+	model.AutoscalingGroupID = optionalString(settings.AutoscalingGroup)
+	applyAttachedVolume(model, project)
 
 	if settings.Image != "" {
 		model.Image = types.StringValue(settings.Image)
@@ -431,6 +513,24 @@ func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) (boo
 		}
 	}
 	return true, diags
+}
+
+func applyAttachedVolume(model *serviceModel, project client.Project) {
+	if project.Volume == nil {
+		model.Volume = nil
+		model.PersistentDisk = nil
+		return
+	}
+	mountPath := types.StringValue(project.VolumeMount)
+	if model.Volume != nil {
+		model.Volume = &serviceVolumeModel{ID: types.StringValue(project.Volume.ID), MountPath: mountPath}
+		return
+	}
+	model.PersistentDisk = &persistentDiskModel{Size: types.Int64Value(project.Volume.Size), MountPath: mountPath}
+}
+
+func volumeRemoved(plan, state serviceModel) bool {
+	return plan.Volume == nil && plan.PersistentDisk == nil && (state.Volume != nil || state.PersistentDisk != nil)
 }
 
 func imageTag(image string) string {
@@ -500,6 +600,15 @@ func createProjectRequest(plan serviceModel) client.CreateProjectRequest {
 		WatchPaths:      stringList(plan.WatchPaths),
 		Public:          knownBool(plan.Public),
 	}
+	if plan.Volume != nil {
+		req.VolumeID = plan.Volume.ID.ValueString()
+		req.MountPath = plan.Volume.MountPath.ValueString()
+	}
+	if plan.PersistentDisk != nil {
+		req.DiskSize = plan.PersistentDisk.Size.ValueInt64Pointer()
+		req.MountPath = plan.PersistentDisk.MountPath.ValueString()
+	}
+	req.AutoscalingGroup = plan.AutoscalingGroupID.ValueString()
 	if !plan.Port.IsNull() {
 		req.Environments = []client.NamedValue{{Name: portEnv, Value: strconv.FormatInt(plan.Port.ValueInt64(), 10)}}
 	}
@@ -590,6 +699,20 @@ func settingsUpdate(plan, state serviceModel) client.UpdateSettingsRequest {
 	if plan.Cron == nil && state.Cron != nil {
 		disabled := false
 		update.CronEnabled = &disabled
+	}
+	if !plan.AutoscalingGroupID.Equal(state.AutoscalingGroupID) {
+		group := plan.AutoscalingGroupID.ValueString()
+		update.AutoscalingGroup = &group
+	}
+	if plan.Volume != nil && (state.Volume == nil || !plan.Volume.MountPath.Equal(state.Volume.MountPath) || !plan.Volume.ID.Equal(state.Volume.ID)) {
+		update.VolumeID = plan.Volume.ID.ValueStringPointer()
+		update.MountPath = plan.Volume.MountPath.ValueStringPointer()
+		update.Deploy = true
+	}
+	if plan.PersistentDisk != nil && (state.PersistentDisk == nil || !plan.PersistentDisk.MountPath.Equal(state.PersistentDisk.MountPath) || !plan.PersistentDisk.Size.Equal(state.PersistentDisk.Size)) {
+		update.DiskSize = plan.PersistentDisk.Size.ValueInt64Pointer()
+		update.MountPath = plan.PersistentDisk.MountPath.ValueStringPointer()
+		update.Deploy = true
 	}
 	return update
 }

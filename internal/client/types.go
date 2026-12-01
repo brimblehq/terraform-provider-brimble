@@ -42,6 +42,10 @@ type CreateProjectRequest struct {
 	Dockerfile          *string              `json:"dockerfile,omitempty"`
 	WatchPaths          []string             `json:"watchPaths,omitempty"`
 	HealthCheckPath     *string              `json:"healthCheckPath,omitempty"`
+	VolumeID            string               `json:"volumeId,omitempty"`
+	MountPath           string               `json:"mountPath,omitempty"`
+	DiskSize            *int64               `json:"diskSize,omitempty"`
+	AutoscalingGroup    string               `json:"autoscalingGroup,omitempty"`
 	CronEnabled         *bool                `json:"cronEnabled,omitempty"`
 	CronExpression      *string              `json:"cronExpression,omitempty"`
 	CronTimezone        *string              `json:"cronTimezone,omitempty"`
@@ -72,6 +76,8 @@ type Project struct {
 	TLSEnabled        bool               `json:"tlsEnabled"`
 	PgBouncerEnabled  bool               `json:"pgbouncerEnabled"`
 	ProvisionProgress *ProvisionProgress `json:"provisionProgress"`
+	Volume            *Volume            `json:"volume"`
+	VolumeMount       string             `json:"volumeMount"`
 }
 
 type IacOwnership struct {
@@ -104,6 +110,7 @@ type ProjectSettings struct {
 	HTTP2             bool          `json:"http2"`
 	BuildCacheEnabled bool          `json:"buildCacheEnabled"`
 	BuildHealthCheck  *bool         `json:"buildHealthCheck"`
+	AutoscalingGroup  string        `json:"autoscalingGroup"`
 	ManagedByIac      *IacOwnership `json:"managedByIac"`
 }
 
@@ -131,6 +138,10 @@ type UpdateSettingsRequest struct {
 	HTTP2             *bool    `json:"http2,omitempty"`
 	BuildCacheEnabled *bool    `json:"buildCacheEnabled,omitempty"`
 	BuildHealthCheck  *bool    `json:"buildHealthCheck,omitempty"`
+	VolumeID          *string  `json:"volumeId,omitempty"`
+	MountPath         *string  `json:"mountPath,omitempty"`
+	DiskSize          *int64   `json:"diskSize,omitempty"`
+	AutoscalingGroup  *string  `json:"autoscalingGroup,omitempty"`
 	Deploy            bool     `json:"deploy"`
 }
 
