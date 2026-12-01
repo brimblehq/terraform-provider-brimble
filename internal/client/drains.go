@@ -78,8 +78,7 @@ func (c *Client) UpdateDrain(ctx context.Context, id string, req LogDrainRequest
 }
 
 func (c *Client) DeleteDrain(ctx context.Context, id string) error {
-	var drain LogDrain
-	return c.do(ctx, http.MethodDelete, drainPath(id), nil, nil, &drain)
+	return c.do(ctx, http.MethodDelete, drainPath(id), nil, nil, nil)
 }
 
 func (c *Client) ProjectDrains(ctx context.Context, projectID string) ([]ProjectDrain, error) {
@@ -89,6 +88,5 @@ func (c *Client) ProjectDrains(ctx context.Context, projectID string) ([]Project
 }
 
 func (c *Client) SetDrainSubscription(ctx context.Context, projectID, drainID string, enabled bool) error {
-	var drain ProjectDrain
-	return c.do(ctx, http.MethodPatch, projectPath(projectID)+"/drains/"+url.PathEscape(drainID)+"/subscription", nil, DrainSubscription{Enabled: enabled}, &drain)
+	return c.do(ctx, http.MethodPatch, projectPath(projectID)+"/drains/"+url.PathEscape(drainID)+"/subscription", nil, DrainSubscription{Enabled: enabled}, nil)
 }

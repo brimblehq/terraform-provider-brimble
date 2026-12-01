@@ -43,8 +43,8 @@ func (c *Client) ClaimProject(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPut, projectPath(id)+"/iac", nil, nil, nil)
 }
 
-func (c *Client) ListDeployLogs(ctx context.Context, projectID string) (DeployLogList, error) {
-	var logs DeployLogList
-	err := c.do(ctx, http.MethodGet, "/v1/logs/"+url.PathEscape(projectID), nil, nil, &logs)
-	return logs, err
+func (c *Client) ListDeployLogs(ctx context.Context, projectID string) ([]DeployLog, error) {
+	var list DeployLogList
+	err := c.do(ctx, http.MethodGet, "/v1/logs/"+url.PathEscape(projectID), nil, nil, &list)
+	return list.Logs, err
 }

@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"regexp"
 	"strings"
 
@@ -114,10 +116,10 @@ func (r *rateLimitsResource) ValidateConfig(ctx context.Context, req resource.Va
 			}
 		}
 		if prefix := zone.IPv4Prefix.ValueInt64(); prefix < 0 || prefix > maxIPv4Prefix {
-			resp.Diagnostics.AddAttributeError(at.AtName("ipv4_prefix"), "Invalid prefix", "ipv4_prefix must be 0 to 32.")
+			resp.Diagnostics.AddAttributeError(at.AtName("ipv4_prefix"), "Invalid prefix", fmt.Sprintf("ipv4_prefix must be 0 to %d.", maxIPv4Prefix))
 		}
 		if prefix := zone.IPv6Prefix.ValueInt64(); prefix < 0 || prefix > maxIPv6Prefix {
-			resp.Diagnostics.AddAttributeError(at.AtName("ipv6_prefix"), "Invalid prefix", "ipv6_prefix must be 0 to 128.")
+			resp.Diagnostics.AddAttributeError(at.AtName("ipv6_prefix"), "Invalid prefix", fmt.Sprintf("ipv6_prefix must be 0 to %d.", maxIPv6Prefix))
 		}
 	}
 }
@@ -129,12 +131,10 @@ func (r *rateLimitsResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 
-	limits, err := r.client.UpdateRateLimits(ctx, plan.ProjectID.ValueString(), rateLimitsRequest(plan))
-	if err != nil {
-		resp.Diagnostics.AddError("Unable to save rate limits", err.Error())
+	resp.Diagnostics.Append(r.save(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	applyRateLimits(&plan, limits)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -165,12 +165,10 @@ func (r *rateLimitsResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 
-	limits, err := r.client.UpdateRateLimits(ctx, plan.ProjectID.ValueString(), rateLimitsRequest(plan))
-	if err != nil {
-		resp.Diagnostics.AddError("Unable to save rate limits", err.Error())
+	resp.Diagnostics.Append(r.save(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	applyRateLimits(&plan, limits)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -190,6 +188,17 @@ func (r *rateLimitsResource) Delete(ctx context.Context, req resource.DeleteRequ
 func (r *rateLimitsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), req.ID)...)
+}
+
+func (r *rateLimitsResource) save(ctx context.Context, plan *rateLimitsModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+	limits, err := r.client.UpdateRateLimits(ctx, plan.ProjectID.ValueString(), rateLimitsRequest(*plan))
+	if err != nil {
+		diags.AddError("Unable to save rate limits", err.Error())
+		return diags
+	}
+	applyRateLimits(plan, limits)
+	return diags
 }
 
 func rateLimitsRequest(plan rateLimitsModel) client.RateLimits {

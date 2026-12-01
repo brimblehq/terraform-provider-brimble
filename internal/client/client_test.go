@@ -21,6 +21,24 @@ type recordedRequest struct {
 	Body   string
 }
 
+func sent(t *testing.T, recorded *[]recordedRequest, route string) recordedRequest {
+	t.Helper()
+	for _, request := range *recorded {
+		if request.Method+" "+request.Path == route {
+			return request
+		}
+	}
+	t.Fatalf("no request to %s", route)
+	return recordedRequest{}
+}
+
+func fastPolling(t *testing.T, interval time.Duration) {
+	t.Helper()
+	previous := pollInterval
+	pollInterval = interval
+	t.Cleanup(func() { pollInterval = previous })
+}
+
 func testServer(t *testing.T, routes map[string]string) (*Client, *[]recordedRequest) {
 	t.Helper()
 	recorded := []recordedRequest{}
@@ -61,7 +79,7 @@ func TestCreateProjectSendsKeyTeamAndBody(t *testing.T) {
 	if created.ID != "p1" || created.LogID != "l1" {
 		t.Fatalf("created = %+v", created)
 	}
-	request := (*recorded)[0]
+	request := sent(t, recorded, "POST /v1/projects")
 	if request.Key != "key-1" || request.Team != "team-1" {
 		t.Fatalf("headers = %+v", request)
 	}
@@ -115,34 +133,29 @@ func TestErrorFlagInSuccessfulResponse(t *testing.T) {
 	}
 }
 
-func TestDecryptKeepsOrder(t *testing.T) {
+func TestDecrypt(t *testing.T) {
 	c, recorded := testServer(t, map[string]string{
-		"POST /v1/decrypt": `{"message":"ok","data":[{"name":"value0","value":"postgres://a"},{"name":"value1","value":"secret"}]}`,
+		"POST /v1/decrypt": `{"message":"ok","data":[{"name":"value","value":"postgres://a"}]}`,
 	})
 
-	plain, err := c.Decrypt(context.Background(), []string{"U2FsdGVkX1a", "U2FsdGVkX1b"})
-	if err != nil || len(plain) != 2 || plain[0] != "postgres://a" || plain[1] != "secret" {
+	plain, err := c.Decrypt(context.Background(), "U2FsdGVkX1a")
+	if err != nil || plain != "postgres://a" {
 		t.Fatalf("plain = %v err = %v", plain, err)
 	}
-	if (*recorded)[0].Body != `{"environments":[{"name":"value0","value":"U2FsdGVkX1a"},{"name":"value1","value":"U2FsdGVkX1b"}]}` {
-		t.Fatalf("body = %s", (*recorded)[0].Body)
-	}
-
-	empty, err := c.Decrypt(context.Background(), nil)
-	if err != nil || empty != nil {
-		t.Fatalf("empty = %v err = %v", empty, err)
+	if body := sent(t, recorded, "POST /v1/decrypt").Body; body != `{"environments":[{"name":"value","value":"U2FsdGVkX1a"}]}` {
+		t.Fatalf("body = %s", body)
 	}
 }
 
 func TestDecryptRejectsAShortAnswer(t *testing.T) {
 	c, _ := testServer(t, map[string]string{"POST /v1/decrypt": `{"message":"ok","data":[]}`})
-	if _, err := c.Decrypt(context.Background(), []string{"U2FsdGVkX1a"}); err == nil {
+	if _, err := c.Decrypt(context.Background(), "U2FsdGVkX1a"); err == nil {
 		t.Fatal("expected an error")
 	}
 }
 
 func TestWaitForDeploy(t *testing.T) {
-	pollInterval = time.Millisecond
+	fastPolling(t, time.Millisecond)
 	c, _ := testServer(t, map[string]string{
 		"GET /v1/logs/p1": `{"message":"ok","data":{"logs":[{"id":"old","status":"FAILED"},{"id":"l1","status":"ACTIVE"}]}}`,
 		"GET /v1/logs/p2": `{"message":"ok","data":{"logs":[{"id":"l2","status":"FAILED","message":"build failed"}]}}`,
@@ -165,7 +178,7 @@ func TestWaitForDeploy(t *testing.T) {
 }
 
 func TestWaitForDatabase(t *testing.T) {
-	pollInterval = time.Millisecond
+	fastPolling(t, time.Millisecond)
 	c, _ := testServer(t, map[string]string{
 		"GET /v1/projects/ready":  `{"message":"ok","data":{"id":"ready","status":"ACTIVE","provisionProgress":{"phase":"ready"}}}`,
 		"GET /v1/projects/failed": `{"message":"ok","data":{"id":"failed","provisionProgress":{"phase":"failed","message":"no capacity"}}}`,
@@ -326,10 +339,6 @@ func TestEndpointsUseTheRightMethodsAndPaths(t *testing.T) {
 	if len(allRegions) != 2 {
 		t.Fatalf("regions = %+v", allRegions)
 	}
-	if _, err := c.Regions(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-
 	for _, request := range *recorded {
 		if request.Method == http.MethodDelete && request.Path == "/v1/storage/buckets/b1" && request.Query != "force=true" {
 			t.Fatalf("bucket delete query = %q", request.Query)
@@ -363,8 +372,8 @@ func TestVolumeEndpoints(t *testing.T) {
 	if err := c.DetachVolume(ctx, "p1"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains((*recorded)[0].Body, `"teamId":"team-1"`) {
-		t.Fatalf("create body = %s", (*recorded)[0].Body)
+	if body := sent(t, recorded, "POST /v1/volumes").Body; !strings.Contains(body, `"teamId":"team-1"`) {
+		t.Fatalf("create body = %s", body)
 	}
 }
 
@@ -414,7 +423,9 @@ func TestAutoscalingAndAlertEndpoints(t *testing.T) {
 	if err := c.SetAlerting(ctx, "p1", false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains((*recorded)[0].Body, `"team_id":"team-1"`) || !strings.Contains((*recorded)[4].Body, `"channel_ids":[]`) || (*recorded)[8].Body != `{"enabled":false}` {
+	if !strings.Contains(sent(t, recorded, "POST /v1/autoscaling").Body, `"team_id":"team-1"`) ||
+		!strings.Contains(sent(t, recorded, "POST /v1/projects/p1/alert-rules").Body, `"channel_ids":[]`) ||
+		sent(t, recorded, "PATCH /v1/projects/p1/alerting").Body != `{"enabled":false}` {
 		t.Fatalf("bodies = %+v", *recorded)
 	}
 }
@@ -451,7 +462,9 @@ func TestDrainEndpoints(t *testing.T) {
 	if err := c.SetDrainSubscription(ctx, "p1", "d1", true); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains((*recorded)[0].Body, `"headers":{}`) || strings.Contains((*recorded)[2].Body, "headers") || (*recorded)[5].Body != `{"enabled":true}` {
+	if !strings.Contains(sent(t, recorded, "POST /v1/drains").Body, `"headers":{}`) ||
+		strings.Contains(sent(t, recorded, "PATCH /v1/drains/d1").Body, "headers") ||
+		sent(t, recorded, "PATCH /v1/projects/p1/drains/d1/subscription").Body != `{"enabled":true}` {
 		t.Fatalf("bodies = %+v", *recorded)
 	}
 }
@@ -493,7 +506,9 @@ func TestDatabaseUserAndBucketLinkEndpoints(t *testing.T) {
 	if err != nil || linked[0].CredentialID != "c1" {
 		t.Fatalf("linked = %+v, %v", linked, err)
 	}
-	if strings.Contains((*recorded)[0].Body, "password") || (*recorded)[4].Body != `{"links":[{"projectId":"p1"}]}` || (*recorded)[5].Body != `{"projectIds":["p1"]}` {
+	if strings.Contains(sent(t, recorded, "POST /v1/projects/database/db1/users").Body, "password") ||
+		sent(t, recorded, "POST /v1/storage/buckets/b1/link-projects").Body != `{"links":[{"projectId":"p1"}]}` ||
+		sent(t, recorded, "POST /v1/storage/buckets/b1/unlink-projects").Body != `{"projectIds":["p1"]}` {
 		t.Fatalf("bodies = %+v", *recorded)
 	}
 }
@@ -542,7 +557,9 @@ func TestNetworkingRateLimitAndConfigFileEndpoints(t *testing.T) {
 	if err := c.DeleteConfigFile(ctx, "p1", "f1"); err != nil {
 		t.Fatal(err)
 	}
-	if (*recorded)[3].Body != `{"enabled":false,"zones":[]}` || (*recorded)[5].Query != "reveal=true" || (*recorded)[6].Body != `{"visibility":"public"}` {
+	if sent(t, recorded, "PATCH /v1/ratelimits/p1").Body != `{"enabled":false,"zones":[]}` ||
+		sent(t, recorded, "GET /v1/projects/p1/config-files/f1").Query != "reveal=true" ||
+		sent(t, recorded, "PATCH /v1/projects/p1/config-files/f1").Body != `{"visibility":"public"}` {
 		t.Fatalf("requests = %+v", *recorded)
 	}
 }
@@ -569,10 +586,16 @@ func TestSwitchEndpoints(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	bodies := []string{`{"maintenance":true}`, `{"enabled":false}`, `{"enabled":true}`, `{"enabled":false}`, `{"passwordEnabled":true,"password":"secret1"}`}
-	for index, body := range bodies {
-		if (*recorded)[index].Body != body {
-			t.Fatalf("request %d body = %s", index, (*recorded)[index].Body)
+	bodies := map[string]string{
+		"PUT /v1/projects/maintenance/p1":              `{"maintenance":true}`,
+		"PUT /v1/projects/preview-deployments/p1":      `{"enabled":false}`,
+		"PUT /v1/projects/cross-environment-access/p1": `{"enabled":true}`,
+		"PUT /v1/projects/preview-branch-filter/p1":    `{"enabled":false}`,
+		"PUT /v1/projects/password-protect/p1":         `{"passwordEnabled":true,"password":"secret1"}`,
+	}
+	for route, body := range bodies {
+		if got := sent(t, recorded, route).Body; got != body {
+			t.Fatalf("%s body = %s", route, got)
 		}
 	}
 }
@@ -654,13 +677,13 @@ func TestValidationErrorsFallBackToParam(t *testing.T) {
 
 func TestDecryptReportsRequestErrors(t *testing.T) {
 	c, _ := testServer(t, map[string]string{})
-	if _, err := c.Decrypt(context.Background(), []string{"U2FsdGVkX1a"}); !IsNotFound(err) {
+	if _, err := c.Decrypt(context.Background(), "U2FsdGVkX1a"); !IsNotFound(err) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestWaitForDatabaseKeepsPollingWhileProvisioning(t *testing.T) {
-	pollInterval = time.Millisecond
+	fastPolling(t, time.Millisecond)
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -678,7 +701,7 @@ func TestWaitForDatabaseKeepsPollingWhileProvisioning(t *testing.T) {
 }
 
 func TestWaitForDeployKeepsPollingWhileRunning(t *testing.T) {
-	pollInterval = time.Millisecond
+	fastPolling(t, time.Millisecond)
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -696,7 +719,7 @@ func TestWaitForDeployKeepsPollingWhileRunning(t *testing.T) {
 }
 
 func TestPollStopsWhenTheContextEnds(t *testing.T) {
-	pollInterval = time.Hour
+	fastPolling(t, time.Hour)
 	ctx, cancel := context.WithCancel(context.Background())
 	err := poll(ctx, func() (bool, error) {
 		cancel()

@@ -3,15 +3,12 @@ package provider
 import (
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
-
-	"github.com/brimblehq/terraform-provider-brimble/internal/client"
 )
 
 func databaseUser(attributes string) string {
@@ -26,7 +23,7 @@ resource "brimble_database_user" "reporting" {
 }
 
 func bucketLink(attributes string) string {
-	return bucket("") + strings.TrimPrefix(imageService(""), serviceEnvironment) + `
+	return bucket("") + apiService("") + `
 resource "brimble_bucket_link" "api" {
   bucket_id  = brimble_bucket.uploads.id
   project_id = brimble_service.api.id
@@ -38,7 +35,7 @@ func TestDatabaseUserLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(databaseUser("")),
@@ -78,7 +75,7 @@ func TestDatabaseUserLifecycle(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.databaseUsers = map[string]*client.DatabaseUser{}
+					clear(core.databaseUsers)
 				},
 				Config:             core.config(databaseUser(`  password = "chosen-password"`)),
 				PlanOnly:           true,
@@ -99,10 +96,10 @@ func TestDatabaseUserValidation(t *testing.T) {
 		{"Invalid databases", strings.Replace(databaseUser(""), `["app"]`, `[]`, 1)},
 		{"Invalid password", databaseUser(`  password = "short"`)},
 	}
-	for index, c := range cases {
-		t.Run(strconv.Itoa(index), func(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.message, func(t *testing.T) {
 			resource.UnitTest(t, resource.TestCase{
-				ProtoV6ProviderFactories: core.providers(),
+				ProtoV6ProviderFactories: providerFactories(),
 				Steps:                    []resource.TestStep{{Config: core.config(c.config), ExpectError: regexp.MustCompile(c.message)}},
 			})
 		})
@@ -114,7 +111,7 @@ func TestDatabaseUserReportsCoreErrors(t *testing.T) {
 	config := core.config(databaseUser(""))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/projects/database/:id/users") },
@@ -122,7 +119,7 @@ func TestDatabaseUserReportsCoreErrors(t *testing.T) {
 				ExpectError: regexp.MustCompile("Unable to create database user"),
 			},
 			{
-				PreConfig:   func() { core.failDecryptAfterUserCreate = true },
+				PreConfig:   func() { core.failAfter["POST /v1/projects/database/:id/users"] = "POST /v1/decrypt" },
 				Config:      config,
 				ExpectError: regexp.MustCompile("Unable to read the user's password"),
 			},
@@ -130,7 +127,7 @@ func TestDatabaseUserReportsCoreErrors(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.databaseUsers = map[string]*client.DatabaseUser{}
+					clear(core.databaseUsers)
 				},
 				Config: config,
 			},
@@ -157,7 +154,7 @@ func TestBucketLinkLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(bucketLink("")),
@@ -180,7 +177,7 @@ func TestBucketLinkLifecycle(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.links = map[string][]client.LinkedProject{}
+					clear(core.links)
 				},
 				Config:             core.config(bucketLink(`  credential_id = "cred-chosen"`)),
 				PlanOnly:           true,
@@ -190,7 +187,7 @@ func TestBucketLinkLifecycle(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.buckets = map[string]*fakeBucket{}
+					clear(core.buckets)
 				},
 				Config:             core.config(bucketLink(`  credential_id = "cred-chosen"`)),
 				PlanOnly:           true,
@@ -200,13 +197,16 @@ func TestBucketLinkLifecycle(t *testing.T) {
 	})
 }
 
-func TestBucketLinkWarnsAboutSkippedVariables(t *testing.T) {
+func TestBucketLinkSucceedsWhenVariablesAreSkipped(t *testing.T) {
 	core := newFakeCore(t)
 	core.skipLinkEnv = true
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
-		Steps:                    []resource.TestStep{{Config: core.config(bucketLink(""))}},
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{{
+			Config: core.config(bucketLink("")),
+			Check:  resource.TestCheckResourceAttrSet("brimble_bucket_link.api", "credential_id"),
+		}},
 	})
 }
 
@@ -215,7 +215,7 @@ func TestBucketLinkReportsCoreErrors(t *testing.T) {
 	config := core.config(bucketLink(""))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/storage/buckets/:id/link-projects") },
@@ -231,7 +231,7 @@ func TestBucketLinkReportsCoreErrors(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.links = map[string][]client.LinkedProject{}
+					clear(core.links)
 					core.hideNewLinks = true
 				},
 				Config:      config,
@@ -252,7 +252,7 @@ func TestBucketLinkReportsCoreErrors(t *testing.T) {
 			},
 			{
 				PreConfig:   func() { core.fail("POST /v1/storage/buckets/:id/unlink-projects") },
-				Config:      core.config(bucket("") + strings.TrimPrefix(imageService(""), serviceEnvironment)),
+				Config:      core.config(bucket("") + apiService("")),
 				ExpectError: regexp.MustCompile("Unable to unlink the bucket"),
 			},
 		},

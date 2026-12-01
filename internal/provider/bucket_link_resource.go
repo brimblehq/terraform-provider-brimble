@@ -71,7 +71,7 @@ func (r *bucketLinkResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 	for _, skipped := range result.Skipped {
-		resp.Diagnostics.AddWarning("Variable left unchanged", fmt.Sprintf("%s already had a value that isn't a reference to this bucket, so Brimble left it as it was.", skipped.Key))
+		resp.Diagnostics.AddWarning("Variable left unchanged", fmt.Sprintf("Brimble didn't set %s: %s.", skipped.Key, skipped.Reason))
 	}
 	plan.ID = types.StringValue(plan.BucketID.ValueString() + "/" + plan.ProjectID.ValueString())
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), plan.ID)...)

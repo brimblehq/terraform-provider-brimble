@@ -21,10 +21,6 @@ type ConfigFileRequest struct {
 	Content    *string `json:"content,omitempty"`
 }
 
-type deletedConfigFile struct {
-	Success bool `json:"success"`
-}
-
 func configFilesPath(projectID string) string {
 	return projectPath(projectID) + "/config-files"
 }
@@ -52,6 +48,5 @@ func (c *Client) UpdateConfigFile(ctx context.Context, projectID, fileID string,
 }
 
 func (c *Client) DeleteConfigFile(ctx context.Context, projectID, fileID string) error {
-	var deleted deletedConfigFile
-	return c.do(ctx, http.MethodDelete, configFilePath(projectID, fileID), nil, nil, &deleted)
+	return c.do(ctx, http.MethodDelete, configFilePath(projectID, fileID), nil, nil, nil)
 }

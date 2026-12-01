@@ -59,7 +59,7 @@ go test ./internal/...
 
 Tests run the Terraform CLI against an in-memory fake of the Brimble API. CI requires 100% coverage of `internal/...`.
 
-Acceptance tests run against a real workspace and create billable resources. `TestAcceptancePhase3` also needs a plan with volumes, autoscaling, alerting, log drains and rate limiting:
+Acceptance tests run against a real workspace and create billable resources. `TestAcceptanceProjectSettings` also needs a plan with volumes, autoscaling, alerting, log drains and rate limiting:
 
 ```sh
 TF_ACC=1 BRIMBLE_API_KEY=... BRIMBLE_API_URL=https://... BRIMBLE_TEAM_ID=... \

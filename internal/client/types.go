@@ -1,5 +1,7 @@
 package client
 
+import "encoding/json"
+
 type Compute struct {
 	CPU     float64 `json:"cpu"`
 	Memory  float64 `json:"memory"`
@@ -55,7 +57,6 @@ type CreateProjectRequest struct {
 
 type CreatedProject struct {
 	ID    string `json:"_id"`
-	Name  string `json:"name"`
 	LogID string `json:"logId"`
 }
 
@@ -85,41 +86,43 @@ type Project struct {
 	PreviewBranchPattern       string             `json:"previewBranchPattern"`
 	CrossEnvironmentAccess     bool               `json:"crossEnvironmentAccess"`
 	PasswordEnabled            bool               `json:"passwordEnabled"`
+	Repo                       *ProjectRepo       `json:"repo"`
 }
 
-type IacOwnership struct {
-	KeyID     string `json:"key_id"`
-	ClaimedAt string `json:"claimed_at"`
+type ProjectRepo struct {
+	Name           string      `json:"name"`
+	Git            string      `json:"git"`
+	Branch         string      `json:"branch"`
+	InstallationID json.Number `json:"installationId,omitempty"`
 }
 
 type ProjectSettings struct {
-	ID                string        `json:"id"`
-	Name              string        `json:"name"`
-	ServiceType       string        `json:"serviceType"`
-	Image             string        `json:"image"`
-	Branch            string        `json:"branch"`
-	RootDirectory     string        `json:"rootDirectory"`
-	InstallCommand    string        `json:"installCommand"`
-	BuildCommand      string        `json:"buildCommand"`
-	OutputDirectory   string        `json:"outputDirectory"`
-	StartCommand      string        `json:"startCommand"`
-	PreStartCommand   string        `json:"preStartCommand"`
-	Dockerfile        string        `json:"dockerfile"`
-	WatchPaths        []string      `json:"watchPaths"`
-	HealthCheckPath   string        `json:"healthCheckPath"`
-	Port              *int64        `json:"port"`
-	Configurations    Compute       `json:"configurations"`
-	CronEnabled       bool          `json:"cronEnabled"`
-	CronExpression    string        `json:"cronExpression"`
-	CronTimezone      string        `json:"cronTimezone"`
-	CronCommand       string        `json:"cronCommand"`
-	Public            *bool         `json:"public"`
-	HTTP2             bool          `json:"http2"`
-	BuildCacheEnabled bool          `json:"buildCacheEnabled"`
-	BuildHealthCheck  *bool         `json:"buildHealthCheck"`
-	AutoscalingGroup  string        `json:"autoscalingGroup"`
-	AlertingEnabled   *bool         `json:"alertingEnabled"`
-	ManagedByIac      *IacOwnership `json:"managedByIac"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	ServiceType       string   `json:"serviceType"`
+	Image             string   `json:"image"`
+	Branch            string   `json:"branch"`
+	RootDirectory     string   `json:"rootDirectory"`
+	InstallCommand    string   `json:"installCommand"`
+	BuildCommand      string   `json:"buildCommand"`
+	OutputDirectory   string   `json:"outputDirectory"`
+	StartCommand      string   `json:"startCommand"`
+	PreStartCommand   string   `json:"preStartCommand"`
+	Dockerfile        string   `json:"dockerfile"`
+	WatchPaths        []string `json:"watchPaths"`
+	HealthCheckPath   string   `json:"healthCheckPath"`
+	Port              *int64   `json:"port"`
+	Configurations    Compute  `json:"configurations"`
+	CronEnabled       bool     `json:"cronEnabled"`
+	CronExpression    string   `json:"cronExpression"`
+	CronTimezone      string   `json:"cronTimezone"`
+	CronCommand       string   `json:"cronCommand"`
+	Public            *bool    `json:"public"`
+	HTTP2             bool     `json:"http2"`
+	BuildCacheEnabled bool     `json:"buildCacheEnabled"`
+	BuildHealthCheck  *bool    `json:"buildHealthCheck"`
+	AutoscalingGroup  string   `json:"autoscalingGroup"`
+	AlertingEnabled   *bool    `json:"alertingEnabled"`
 }
 
 type UpdateSettingsRequest struct {
@@ -134,7 +137,7 @@ type UpdateSettingsRequest struct {
 	StartCommand      *string  `json:"startCommand,omitempty"`
 	PreStartCommand   *string  `json:"preStartCommand,omitempty"`
 	Dockerfile        *string  `json:"dockerfile,omitempty"`
-	WatchPaths        []string `json:"watchPaths,omitempty"`
+	WatchPaths        []string `json:"watchPaths,omitzero"`
 	HealthCheckPath   *string  `json:"healthCheckPath,omitempty"`
 	Port              *int64   `json:"port,omitempty"`
 	Configurations    *Compute `json:"configurations,omitempty"`
@@ -170,9 +173,8 @@ type DeployLogList struct {
 }
 
 type DatabaseEnvDefinition struct {
-	Value    string `json:"value"`
-	Type     string `json:"type"`
-	ReadOnly bool   `json:"readonly"`
+	Value string `json:"value"`
+	Type  string `json:"type"`
 }
 
 type DatabaseImage struct {
@@ -202,9 +204,7 @@ type CreateDatabaseRequest struct {
 }
 
 type CreatedDatabase struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	ID string `json:"id"`
 }
 
 type DatabaseCompute struct {
@@ -267,14 +267,12 @@ type Bucket struct {
 	URL            string                 `json:"url"`
 	CorsRules      []StorageCorsRule      `json:"cors_rules"`
 	LifecycleRules []StorageLifecycleRule `json:"lifecycle_rules"`
-	ManagedByIac   *IacOwnership          `json:"managed_by_iac"`
 }
 
 type CreatedCredential struct {
 	ID              string `json:"id"`
 	AccessKeyID     string `json:"accessKeyId"`
 	SecretAccessKey string `json:"secretAccessKey"`
-	Role            string `json:"role"`
 	Region          string `json:"region"`
 	Endpoint        string `json:"endpoint"`
 }

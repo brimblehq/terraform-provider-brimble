@@ -4,8 +4,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/providerserver"
-	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
@@ -60,19 +58,21 @@ resource "brimble_bucket_credential" "web" {
 `
 }
 
-func TestAcceptanceStack(t *testing.T) {
+func requireAcceptanceEnv(t *testing.T) {
 	for _, name := range []string{"BRIMBLE_API_KEY", "BRIMBLE_API_URL", "BRIMBLE_TEAM_ID"} {
-		if os.Getenv("TF_ACC") != "" && os.Getenv(name) == "" {
+		if os.Getenv(name) == "" {
 			t.Fatalf("%s must be set for acceptance tests", name)
 		}
 	}
+}
+
+func TestAcceptanceStack(t *testing.T) {
 	suffix := acctest.RandStringFromCharSet(6, acctest.CharSetAlphaNum)
 	nginx := `nginx -g 'daemon off;'`
 
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){
-			"brimble": providerserver.NewProtocol6WithError(New("acceptance")()),
-		},
+		ProtoV6ProviderFactories: providerFactories(),
+		PreCheck:                 func() { requireAcceptanceEnv(t) },
 		Steps: []resource.TestStep{
 			{
 				Config: acceptanceConfig(suffix, nginx, "0.2", "true"),
@@ -106,7 +106,7 @@ func TestAcceptanceStack(t *testing.T) {
 	})
 }
 
-type phase3Values struct {
+type projectSettingsValues struct {
 	diskSize   string
 	maxCPU     string
 	threshold  string
@@ -117,12 +117,12 @@ type phase3Values struct {
 	sources    string
 }
 
-func phase3Config(suffix string, values phase3Values) string {
+func projectSettingsConfig(suffix string, values projectSettingsValues) string {
 	return `
 data "brimble_regions" "all" {}
 
 resource "brimble_environment" "acc" {
-  name = "acc3-` + suffix + `"
+  name = "accps-` + suffix + `"
 }
 
 resource "brimble_autoscaling_group" "web" {
@@ -134,7 +134,7 @@ resource "brimble_autoscaling_group" "web" {
 }
 
 resource "brimble_service" "web" {
-  name                 = "acc3-web-` + suffix + `"
+  name                 = "accps-web-` + suffix + `"
   environment_id       = brimble_environment.acc.id
   region               = data.brimble_regions.all.items[0].id
   image                = "nginx:1.27"
@@ -168,7 +168,7 @@ resource "brimble_log_drain_subscription" "web" {
 }
 
 resource "brimble_database" "db" {
-  name           = "acc3-db-` + suffix + `"
+  name           = "accps-db-` + suffix + `"
   environment_id = brimble_environment.acc.id
   region         = data.brimble_regions.all.items[0].id
   engine         = "postgresql"
@@ -208,23 +208,17 @@ resource "brimble_config_file" "nginx" {
 `
 }
 
-func TestAcceptancePhase3(t *testing.T) {
-	for _, name := range []string{"BRIMBLE_API_KEY", "BRIMBLE_API_URL", "BRIMBLE_TEAM_ID"} {
-		if os.Getenv("TF_ACC") != "" && os.Getenv(name) == "" {
-			t.Fatalf("%s must be set for acceptance tests", name)
-		}
-	}
+func TestAcceptanceProjectSettings(t *testing.T) {
 	suffix := acctest.RandStringFromCharSet(6, acctest.CharSetAlphaNum)
-	initial := phase3Values{diskSize: "10", maxCPU: "70", threshold: "85", hsts: "false", events: "10", content: "# empty", permission: "readonly", sources: `["app"]`}
-	changed := phase3Values{diskSize: "20", maxCPU: "60", threshold: "90", hsts: "true", events: "20", content: "server_tokens off;", permission: "readwrite", sources: `["app", "http"]`}
+	initial := projectSettingsValues{diskSize: "10", maxCPU: "70", threshold: "85", hsts: "false", events: "10", content: "# empty", permission: "readonly", sources: `["app"]`}
+	changed := projectSettingsValues{diskSize: "20", maxCPU: "60", threshold: "90", hsts: "true", events: "20", content: "server_tokens off;", permission: "readwrite", sources: `["app", "http"]`}
 
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){
-			"brimble": providerserver.NewProtocol6WithError(New("acceptance")()),
-		},
+		ProtoV6ProviderFactories: providerFactories(),
+		PreCheck:                 func() { requireAcceptanceEnv(t) },
 		Steps: []resource.TestStep{
 			{
-				Config: phase3Config(suffix, initial),
+				Config: projectSettingsConfig(suffix, initial),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("brimble_service.web", "persistent_disk.size", "10"),
 					resource.TestCheckResourceAttrPair("brimble_service.web", "autoscaling_group_id", "brimble_autoscaling_group.web", "id"),
@@ -233,11 +227,11 @@ func TestAcceptancePhase3(t *testing.T) {
 				),
 			},
 			{
-				Config:   phase3Config(suffix, initial),
+				Config:   projectSettingsConfig(suffix, initial),
 				PlanOnly: true,
 			},
 			{
-				Config: phase3Config(suffix, changed),
+				Config: projectSettingsConfig(suffix, changed),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("brimble_service.web", "persistent_disk.size", "20"),
 					resource.TestCheckResourceAttr("brimble_autoscaling_group.web", "max_cpu", "60"),
@@ -247,7 +241,7 @@ func TestAcceptancePhase3(t *testing.T) {
 				),
 			},
 			{
-				Config:   phase3Config(suffix, changed),
+				Config:   projectSettingsConfig(suffix, changed),
 				PlanOnly: true,
 			},
 		},

@@ -27,10 +27,6 @@ type CreateVolumeRequest struct {
 	TeamID string `json:"teamId,omitempty"`
 }
 
-type detachedVolume struct {
-	ID string `json:"id"`
-}
-
 func volumePath(id string) string {
 	return "/v1/volumes/" + url.PathEscape(id)
 }
@@ -53,6 +49,5 @@ func (c *Client) DeleteVolume(ctx context.Context, id string) error {
 }
 
 func (c *Client) DetachVolume(ctx context.Context, projectID string) error {
-	var detached detachedVolume
-	return c.do(ctx, http.MethodPost, projectPath(projectID)+"/volume/detach", nil, nil, &detached)
+	return c.do(ctx, http.MethodPost, projectPath(projectID)+"/volume/detach", nil, nil, nil)
 }

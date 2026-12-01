@@ -2,7 +2,6 @@ package provider
 
 import (
 	"regexp"
-	"strconv"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -42,7 +41,7 @@ func TestAutoscalingGroupLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(autoscalingGroup(activeGroup)),
@@ -74,7 +73,7 @@ func TestAutoscalingGroupLifecycle(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.groups = map[string]*client.AutoscalingGroup{}
+					clear(core.groups)
 				},
 				Config:             core.config(autoscalingGroup(activeGroup)),
 				PlanOnly:           true,
@@ -98,10 +97,10 @@ func TestAutoscalingGroupValidation(t *testing.T) {
 		{"Invalid max_cpu", autoscalingGroup("  min_containers = 1\n  max_containers = 3\n  max_cpu = 20\n  max_memory = 50")},
 		{"Invalid max_memory", autoscalingGroup("  min_containers = 1\n  max_containers = 3\n  max_cpu = 50\n  max_memory = 20")},
 	}
-	for index, c := range cases {
-		t.Run(strconv.Itoa(index), func(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.message, func(t *testing.T) {
 			resource.UnitTest(t, resource.TestCase{
-				ProtoV6ProviderFactories: core.providers(),
+				ProtoV6ProviderFactories: providerFactories(),
 				Steps:                    []resource.TestStep{{Config: core.config(c.config), ExpectError: regexp.MustCompile(c.message)}},
 			})
 		})
@@ -114,7 +113,7 @@ func TestAutoscalingGroupReportsCoreErrors(t *testing.T) {
 	changed := core.config(autoscalingGroup("  active = false\n  replicas = 2"))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/autoscaling") },
@@ -133,7 +132,7 @@ func TestAutoscalingGroupReportsCoreErrors(t *testing.T) {
 				ExpectError: regexp.MustCompile("Unable to update autoscaling group"),
 			},
 			{
-				PreConfig:   func() { core.failGroupReadAfterUpdate = true },
+				PreConfig:   func() { core.failAfter["PUT /v1/autoscaling/:id"] = "GET /v1/autoscaling/:id" },
 				Config:      changed,
 				ExpectError: regexp.MustCompile("Unable to read autoscaling group"),
 			},
@@ -168,7 +167,7 @@ func TestAlertRuleLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(alertRule("")),
@@ -209,7 +208,7 @@ func TestAlertRuleLifecycle(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.alertRules = map[string]*client.AlertRule{}
+					clear(core.alertRules)
 				},
 				Config:             core.config(alertRule("")),
 				PlanOnly:           true,
@@ -223,7 +222,7 @@ func TestAlertRuleCreatedDisabled(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(alertRule(`  enabled = false`)),
@@ -260,16 +259,27 @@ resource "brimble_alert_rule" "cpu" {
 		{"Unknown channel mode", rule("container_restarts", "above", "3", "60", `  channel_mode = "some"`)},
 		{"Channels don't match the mode", rule("container_restarts", "above", "3", "60", `  channel_mode = "specific_channels"`)},
 		{"Channels don't match the mode", rule("container_restarts", "above", "3", "60", `  channel_ids = ["user-1"]`)},
-		{"Unknown condition", rule("container_restarts", "over", "3", "60", `  channel_mode = brimble_service.api.id == "" ? "specific_channels" : "all_channels"`)},
 	}
-	for index, c := range cases {
-		t.Run(strconv.Itoa(index), func(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.message, func(t *testing.T) {
 			resource.UnitTest(t, resource.TestCase{
-				ProtoV6ProviderFactories: core.providers(),
+				ProtoV6ProviderFactories: providerFactories(),
 				Steps:                    []resource.TestStep{{Config: core.config(c.config), ExpectError: regexp.MustCompile(c.message)}},
 			})
 		})
 	}
+}
+
+func TestAlertRuleChannelModeKnownOnlyAtApply(t *testing.T) {
+	core := newFakeCore(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{{
+			Config: core.config(alertRule(`  channel_mode = brimble_service.api.id == "" ? "specific_channels" : "all_channels"`)),
+			Check:  resource.TestCheckResourceAttr("brimble_alert_rule.cpu", "channel_mode", "all_channels"),
+		}},
+	})
 }
 
 func TestAlertRuleReportsCoreErrors(t *testing.T) {
@@ -277,7 +287,7 @@ func TestAlertRuleReportsCoreErrors(t *testing.T) {
 	config := core.config(alertRule(""))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/projects/:id/alert-rules") },
@@ -313,7 +323,7 @@ func TestServiceAlerting(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(imageService(`  alerting_enabled = false`)),
@@ -332,12 +342,12 @@ func TestServiceAlerting(t *testing.T) {
 	})
 
 	failing := newFakeCore(t)
+	failing.fail("PATCH /v1/projects/:id/alerting")
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: failing.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
-			PreConfig:   func() { failing.fail("PATCH /v1/projects/:id/alerting") },
 			Config:      failing.config(imageService(`  alerting_enabled = false`)),
-			ExpectError: regexp.MustCompile("Unable to turn off alerting"),
+			ExpectError: regexp.MustCompile("Unable to change alerting"),
 		}},
 	})
 }

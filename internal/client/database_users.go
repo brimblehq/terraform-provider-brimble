@@ -27,8 +27,6 @@ type UpdateDatabaseUserRequest struct {
 	Databases  []string `json:"databases"`
 }
 
-type deletedDatabaseUser struct{}
-
 func databaseUsersPath(databaseID string) string {
 	return "/v1/projects/database/" + url.PathEscape(databaseID) + "/users"
 }
@@ -56,6 +54,5 @@ func (c *Client) UpdateDatabaseUser(ctx context.Context, databaseID, userID stri
 }
 
 func (c *Client) DeleteDatabaseUser(ctx context.Context, databaseID, userID string) error {
-	var deleted deletedDatabaseUser
-	return c.do(ctx, http.MethodDelete, databaseUserPath(databaseID, userID), nil, nil, &deleted)
+	return c.do(ctx, http.MethodDelete, databaseUserPath(databaseID, userID), nil, nil, nil)
 }

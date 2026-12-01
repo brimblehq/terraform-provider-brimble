@@ -3,9 +3,10 @@ package provider
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
+	"slices"
 	"strings"
 
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -153,8 +154,15 @@ func (r *databaseResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
-	overrides := map[string]string{}
-	resp.Diagnostics.Append(plan.Environment.ElementsAs(ctx, &overrides, false)...)
+	overrides := stringMap(plan.Environment)
+	for name := range overrides {
+		if !slices.ContainsFunc(image.Envs, func(env client.DatabaseEnvDefinition) bool { return env.Value == name }) {
+			resp.Diagnostics.AddAttributeError(path.Root("environment"), "Unknown setting", fmt.Sprintf("%s isn't a setting of %s %s.", name, image.Name, image.Version))
+		}
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	created, err := r.client.CreateDatabase(ctx, client.CreateDatabaseRequest{
 		Name:          plan.Name.ValueString(),
 		DBImage:       image.ID,
@@ -188,9 +196,8 @@ func (r *databaseResource) Create(ctx context.Context, req resource.CreateReques
 		resp.Diagnostics.AddError("Database provisioning failed", err.Error())
 		return
 	}
-	_, diags := r.refresh(ctx, &plan)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
+	if err := r.refresh(ctx, &plan); err != nil {
+		resp.Diagnostics.AddError("Unable to read database", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -203,13 +210,13 @@ func (r *databaseResource) Read(ctx context.Context, req resource.ReadRequest, r
 		return
 	}
 
-	found, diags := r.refresh(ctx, &state)
-	if !found {
+	err := r.refresh(ctx, &state)
+	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read database", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
@@ -227,13 +234,13 @@ func (r *databaseResource) Update(ctx context.Context, req resource.UpdateReques
 	update := client.UpdateDatabaseRequest{
 		Name: plan.Name.ValueString(),
 		Configurations: client.DatabaseCompute{
-			CPU:      floatOr(plan.CPU, state.CPU.ValueFloat64()),
-			Memory:   floatOr(plan.Memory, state.Memory.ValueFloat64()),
-			DiskSize: floatOr(plan.Disk, state.Disk.ValueFloat64()),
+			CPU:      plan.CPU.ValueFloat64(),
+			Memory:   plan.Memory.ValueFloat64(),
+			DiskSize: plan.Disk.ValueFloat64(),
 		},
 		Password:       changedString(plan.Password, state.Password),
 		StartCommand:   changedString(plan.StartCommand, state.StartCommand),
-		WhitelistedIPs: stringList(plan.AllowedIPs),
+		WhitelistedIPs: nonNil(stringList(plan.AllowedIPs)),
 	}
 	if err := r.client.UpdateDatabase(ctx, id, update); err != nil {
 		resp.Diagnostics.AddError("Unable to update database", err.Error())
@@ -251,10 +258,8 @@ func (r *databaseResource) Update(ctx context.Context, req resource.UpdateReques
 			return
 		}
 	}
-	plan.ID = state.ID
-	_, diags := r.refresh(ctx, &plan)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
+	if err := r.refresh(ctx, &plan); err != nil {
+		resp.Diagnostics.AddError("Unable to read database", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -281,30 +286,22 @@ func (r *databaseResource) ImportState(ctx context.Context, req resource.ImportS
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 }
 
-func (r *databaseResource) refresh(ctx context.Context, model *databaseModel) (bool, diag.Diagnostics) {
-	var diags diag.Diagnostics
+func (r *databaseResource) refresh(ctx context.Context, model *databaseModel) error {
 	project, err := r.client.GetProject(ctx, model.ID.ValueString())
-	if client.IsNotFound(err) {
-		return false, diags
-	}
 	if err != nil {
-		diags.AddError("Unable to read database", err.Error())
-		return true, diags
+		return err
 	}
 	settings, err := r.client.GetSettings(ctx, model.ID.ValueString())
 	if err != nil {
-		diags.AddError("Unable to read database settings", err.Error())
-		return true, diags
+		return fmt.Errorf("read settings: %w", err)
 	}
 
 	connectionString := ""
 	if project.ConnectionURI != "" {
-		plain, err := r.client.Decrypt(ctx, []string{project.ConnectionURI})
+		connectionString, err = r.client.Decrypt(ctx, project.ConnectionURI)
 		if err != nil {
-			diags.AddError("Unable to read the connection string", err.Error())
-			return true, diags
+			return fmt.Errorf("read the connection string: %w", err)
 		}
-		connectionString = plain[0]
 	}
 
 	model.Name = types.StringValue(settings.Name)
@@ -320,7 +317,7 @@ func (r *databaseResource) refresh(ctx context.Context, model *databaseModel) (b
 	model.InternalURL = types.StringValue(project.InternalURL)
 	model.Host = types.StringValue(project.Domain)
 	model.Status = types.StringValue(project.Status)
-	return true, diags
+	return nil
 }
 
 func findDatabaseImage(images []client.DatabaseImage, engine, version string) (client.DatabaseImage, bool) {

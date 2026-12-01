@@ -8,7 +8,6 @@ import (
 
 type AlertRule struct {
 	ID              string   `json:"_id"`
-	ProjectID       string   `json:"project_id"`
 	Name            string   `json:"name"`
 	Metric          string   `json:"metric"`
 	Condition       string   `json:"condition"`
@@ -29,15 +28,7 @@ type AlertRuleRequest struct {
 	CooldownSeconds int64    `json:"cooldown_seconds"`
 	ChannelMode     string   `json:"channel_mode"`
 	ChannelIDs      []string `json:"channel_ids"`
-	Enabled         *bool    `json:"enabled,omitempty"`
-}
-
-type alertingRequest struct {
-	Enabled bool `json:"enabled"`
-}
-
-type alertingState struct {
-	AlertingEnabled bool `json:"alerting_enabled"`
+	Enabled         bool     `json:"enabled"`
 }
 
 func alertRulesPath(projectID string) string {
@@ -71,6 +62,5 @@ func (c *Client) DeleteAlertRule(ctx context.Context, projectID, ruleID string) 
 }
 
 func (c *Client) SetAlerting(ctx context.Context, projectID string, enabled bool) error {
-	var state alertingState
-	return c.do(ctx, http.MethodPatch, projectPath(projectID)+"/alerting", nil, alertingRequest{Enabled: enabled}, &state)
+	return c.do(ctx, http.MethodPatch, projectPath(projectID)+"/alerting", nil, switchRequest{Enabled: enabled}, nil)
 }

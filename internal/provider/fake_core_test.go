@@ -15,6 +15,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/brimblehq/terraform-provider-brimble/internal/client"
 )
@@ -31,11 +33,11 @@ type fakeProject struct {
 	database      *fakeDatabase
 	settings      client.ProjectSettings
 	status        string
-	claimed       bool
 	logs          []client.DeployLog
 	volumeID      string
 	volumeMount   string
 	framework     string
+	repo          *client.ProjectRepo
 	maintenance   bool
 	previews      bool
 	branchFilter  string
@@ -43,17 +45,11 @@ type fakeProject struct {
 	password      string
 }
 
-type fakeConfigFile struct {
-	projectID string
-	file      client.ConfigFile
-}
-
 type fakeDatabase struct {
 	tls          bool
 	pgbouncer    bool
 	phase        string
 	environments []client.NamedValue
-	password     string
 }
 
 type fakeBucket struct {
@@ -68,60 +64,84 @@ type fakeDomain struct {
 }
 
 type fakeCore struct {
-	t                               *testing.T
-	server                          *httptest.Server
-	mu                              sync.Mutex
-	nextID                          int
-	denyAccess                      bool
-	downgradeToStatic               bool
-	deployStatus                    string
-	skipDeployLog                   bool
-	failReadAfterPatch              bool
-	databasePhase                   string
-	failReadAfterDatabaseUpdate     bool
-	failSettingsAfterDatabaseCreate bool
-	ciphertexts                     map[string]string
-	buckets                         map[string]*fakeBucket
-	envs                            map[string][]client.Env
-	domains                         map[string]fakeDomain
-	skipDomainInResponse            bool
-	bucketsHaveObjects              bool
-	deploys                         int
-	failNext                        map[string]int
-	environments                    map[string]*fakeEnvironment
-	projects                        map[string]*fakeProject
-	volumes                         map[string]*client.Volume
-	groups                          map[string]*client.AutoscalingGroup
-	failGroupReadAfterUpdate        bool
-	alertRules                      map[string]*client.AlertRule
-	drains                          map[string]*client.LogDrain
-	drainOrder                      []string
-	subscriptions                   map[string]bool
-	databaseUsers                   map[string]*client.DatabaseUser
-	links                           map[string][]client.LinkedProject
-	skipLinkEnv                     bool
-	hideNewLinks                    bool
-	failDecryptAfterUserCreate      bool
-	networking                      map[string]*client.NetworkSettings
-	failNetworkSync                 bool
-	rateLimits                      map[string]*client.RateLimits
-	noRateLimitPlan                 bool
-	configFiles                     map[string]*fakeConfigFile
-	projectStatusAfterNetworkRead   int
-	sawNetworkingRead               bool
-	sawSettingsRead                 bool
-	freePlan                        bool
+	t                             *testing.T
+	server                        *httptest.Server
+	mu                            sync.Mutex
+	nextID                        int
+	denyAccess                    bool
+	downgradeToStatic             bool
+	deployStatus                  string
+	skipDeployLog                 bool
+	databasePhase                 string
+	ciphertexts                   map[string]string
+	buckets                       map[string]*fakeBucket
+	envs                          map[string][]client.Env
+	domains                       map[string]fakeDomain
+	skipDomainInResponse          bool
+	bucketsHaveObjects            bool
+	deploys                       int
+	failNext                      map[string]int
+	environments                  map[string]*fakeEnvironment
+	projects                      map[string]*fakeProject
+	volumes                       map[string]*client.Volume
+	groups                        map[string]*client.AutoscalingGroup
+	alertRules                    map[string]*client.AlertRule
+	drains                        map[string]*client.LogDrain
+	drainOrder                    []string
+	subscriptions                 map[string]bool
+	databaseUsers                 map[string]*client.DatabaseUser
+	links                         map[string][]client.LinkedProject
+	skipLinkEnv                   bool
+	hideNewLinks                  bool
+	networking                    map[string]*client.NetworkSettings
+	failNetworkSync               bool
+	rateLimits                    map[string]*client.RateLimits
+	noRateLimitPlan               bool
+	configFiles                   map[string]*client.ConfigFile
+	failAfter                     map[string]string
+	projectStatusAfterNetworkRead int
+	sawNetworkingRead             bool
+	sawSettingsRead               bool
+	freePlan                      bool
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
-	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}, volumes: map[string]*client.Volume{}, groups: map[string]*client.AutoscalingGroup{}, alertRules: map[string]*client.AlertRule{}, drains: map[string]*client.LogDrain{}, subscriptions: map[string]bool{}, databaseUsers: map[string]*client.DatabaseUser{}, links: map[string][]client.LinkedProject{}, networking: map[string]*client.NetworkSettings{}, rateLimits: map[string]*client.RateLimits{}, configFiles: map[string]*fakeConfigFile{}}
+	core := &fakeCore{
+		t:             t,
+		deployStatus:  "ACTIVE",
+		databasePhase: "ready",
+		ciphertexts:   map[string]string{},
+		buckets:       map[string]*fakeBucket{},
+		envs:          map[string][]client.Env{},
+		domains:       map[string]fakeDomain{},
+		failNext:      map[string]int{},
+		failAfter:     map[string]string{},
+		environments:  map[string]*fakeEnvironment{},
+		projects:      map[string]*fakeProject{},
+		volumes:       map[string]*client.Volume{},
+		groups:        map[string]*client.AutoscalingGroup{},
+		alertRules:    map[string]*client.AlertRule{},
+		drains:        map[string]*client.LogDrain{},
+		subscriptions: map[string]bool{},
+		databaseUsers: map[string]*client.DatabaseUser{},
+		links:         map[string][]client.LinkedProject{},
+		networking:    map[string]*client.NetworkSettings{},
+		rateLimits:    map[string]*client.RateLimits{},
+		configFiles:   map[string]*client.ConfigFile{},
+	}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
 	return core
 }
 
-func (f *fakeCore) providers() map[string]func() (tfprotov6.ProviderServer, error) {
+func resourceID(name string) resource.ImportStateIdFunc {
+	return func(state *terraform.State) (string, error) {
+		return state.RootModule().Resources[name].Primary.ID, nil
+	}
+}
+
+func providerFactories() map[string]func() (tfprotov6.ProviderServer, error) {
 	return map[string]func() (tfprotov6.ProviderServer, error){
 		"brimble": providerserver.NewProtocol6WithError(New("test")()),
 	}
@@ -151,13 +171,17 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 
 	if r.Header.Get("x-brimble-key") != "key-1" {
-		reply(w, http.StatusUnauthorized, "Oops not authenticated", nil)
+		f.reply(w, http.StatusUnauthorized, "Oops not authenticated", nil)
 		return
 	}
 	route := r.Method + " " + routePattern(r.URL.Path)
+	if next, ok := f.failAfter[route]; ok {
+		delete(f.failAfter, route)
+		f.failNext[next]++
+	}
 	if f.failNext[route] > 0 {
 		f.failNext[route]--
-		reply(w, http.StatusInternalServerError, "Core failed", nil)
+		f.reply(w, http.StatusInternalServerError, "Core failed", nil)
 		return
 	}
 
@@ -165,47 +189,41 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 	switch route {
 	case "GET /v1/iac/access":
 		if f.denyAccess {
-			reply(w, http.StatusForbidden, "API key lacks required permission(s): iac.manage", nil)
+			f.reply(w, http.StatusForbidden, "API key lacks required permission(s): iac.manage", nil)
 			return
 		}
-		reply(w, http.StatusOK, "ok", map[string]string{"key_id": "key-1"})
+		f.reply(w, http.StatusOK, "ok", client.Access{KeyID: "key-1"})
 	case "POST /v1/environments":
-		var body struct {
-			Name        string  `json:"name"`
-			InheritFrom *string `json:"inheritFrom"`
-		}
+		var body client.EnvironmentRequest
 		f.decode(r, &body)
 		environment := &fakeEnvironment{ID: f.id("env"), Name: body.Name, Slug: strings.ToLower(body.Name), InheritFrom: body.InheritFrom}
 		f.environments[environment.ID] = environment
-		reply(w, http.StatusCreated, "ok", environment)
+		f.reply(w, http.StatusCreated, "ok", environment)
 	case "GET /v1/environments/:id":
 		environment, ok := f.environments[parts[2]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Environment not found", nil)
+			f.reply(w, http.StatusNotFound, "Environment not found", nil)
 			return
 		}
-		reply(w, http.StatusOK, "ok", environment)
+		f.reply(w, http.StatusOK, "ok", environment)
 	case "PATCH /v1/environments/:id":
 		environment, ok := f.environments[parts[2]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Environment not found", nil)
+			f.reply(w, http.StatusNotFound, "Environment not found", nil)
 			return
 		}
-		var body struct {
-			Name        string  `json:"name"`
-			InheritFrom *string `json:"inheritFrom"`
-		}
+		var body client.EnvironmentRequest
 		f.decode(r, &body)
 		environment.Name = body.Name
 		environment.InheritFrom = body.InheritFrom
-		reply(w, http.StatusOK, "ok", environment)
+		f.reply(w, http.StatusOK, "ok", environment)
 	case "DELETE /v1/environments/:id":
 		if _, ok := f.environments[parts[2]]; !ok {
-			reply(w, http.StatusNotFound, "Environment not found", nil)
+			f.reply(w, http.StatusNotFound, "Environment not found", nil)
 			return
 		}
 		delete(f.environments, parts[2])
-		reply(w, http.StatusOK, "ok", nil)
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "POST /v1/projects":
 		f.createProject(w, r)
 	case "GET /v1/projects/:id":
@@ -214,21 +232,21 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			f.projectStatusAfterNetworkRead = 0
 			f.sawNetworkingRead = false
 			f.sawSettingsRead = false
-			reply(w, status, "Project unavailable", nil)
+			f.reply(w, status, "Project unavailable", nil)
 			return
 		}
 		project, ok := f.project(w, parts[2])
 		if !ok {
 			return
 		}
-		reply(w, http.StatusOK, "ok", f.projectView(project))
+		f.reply(w, http.StatusOK, "ok", f.projectView(project))
 	case "GET /v1/projects/:id/settings":
 		f.sawSettingsRead = f.projectStatusAfterNetworkRead != 0
 		project, ok := f.project(w, parts[2])
 		if !ok {
 			return
 		}
-		reply(w, http.StatusOK, "ok", project.settings)
+		f.reply(w, http.StatusOK, "ok", project.settings)
 	case "PATCH /v1/projects/:id/settings":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -238,30 +256,24 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		f.decode(r, &update)
 		volumeChange := update.VolumeID != nil || update.DiskSize != nil || update.MountPath != nil
 		if volumeChange && !update.Deploy {
-			reply(w, http.StatusUnprocessableEntity, "This change needs a deploy; send deploy: true", nil)
+			f.reply(w, http.StatusUnprocessableEntity, "This change needs a deploy; send deploy: true", nil)
 			return
 		}
 		if message := f.attachVolume(project, valueOf(update.VolumeID), update.DiskSize, valueOf(update.MountPath)); message != "" {
-			reply(w, http.StatusBadRequest, message, nil)
+			f.reply(w, http.StatusBadRequest, message, nil)
 			return
-		}
-		if f.failReadAfterPatch {
-			f.failReadAfterPatch = false
-			f.failNext["GET /v1/projects/:id"]++
 		}
 		result := client.SettingsUpdate{Deployed: (f.applySettings(project, update) || volumeChange) && update.Deploy}
 		if result.Deployed {
 			result.LogID = f.deploy(project)
 		}
 		result.Settings = project.settings
-		reply(w, http.StatusOK, "ok", result)
+		f.reply(w, http.StatusOK, "ok", result)
 	case "PUT /v1/projects/:id/iac":
-		project, ok := f.project(w, parts[2])
-		if !ok {
+		if _, ok := f.project(w, parts[2]); !ok {
 			return
 		}
-		project.claimed = true
-		reply(w, http.StatusOK, "ok", client.IacOwnership{KeyID: "key-1"})
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "DELETE /v1/projects/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -269,9 +281,9 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		f.detach(project)
 		delete(f.projects, parts[2])
-		reply(w, http.StatusOK, "ok", nil)
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "GET /v1/projects/available-databases":
-		reply(w, http.StatusOK, "ok", []client.DatabaseImage{
+		f.reply(w, http.StatusOK, "ok", []client.DatabaseImage{
 			{ID: "img-pg", Name: "postgresql", Version: "17", Envs: []client.DatabaseEnvDefinition{{Value: "POSTGRES_USER", Type: "username"}, {Value: "POSTGRES_PASSWORD", Type: "password"}, {Value: "POSTGRES_DB", Type: "database"}}},
 			{ID: "img-neo", Name: "neo4j", Version: "5", Protocol: "neo4j", Envs: []client.DatabaseEnvDefinition{{Value: "NEO4J_AUTH", Type: "auth"}, {Value: "NEO4J_ACCEPT_LICENSE_AGREEMENT", Type: "license"}}},
 			{ID: "img-kafka", Name: "kafka", Version: "3", Envs: []client.DatabaseEnvDefinition{{Value: "KAFKA_NODE_ID"}, {Value: "CLUSTER_ID"}, {Value: "KAFKA_SASL_AUTH", Type: "auth"}, {Value: "EXTRA"}}},
@@ -284,51 +296,60 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var update client.UpdateDatabaseRequest
-		f.decode(r, &update)
-		if f.failReadAfterDatabaseUpdate {
-			f.failReadAfterDatabaseUpdate = false
-			f.failNext["GET /v1/projects/:id"]++
+		var raw struct {
+			WhitelistedIPs json.RawMessage `json:"whitelistedIps"`
+		}
+		f.decode(r, &update, &raw)
+		if string(raw.WhitelistedIPs) == "null" {
+			f.reply(w, http.StatusBadRequest, "Whitelisted IPs must be an array", nil)
+			return
 		}
 		project.settings.Name = update.Name
 		project.settings.Configurations.CPU = update.Configurations.CPU
 		project.settings.Configurations.Memory = update.Configurations.Memory
 		project.settings.Configurations.Storage = update.Configurations.DiskSize
-		project.settings.StartCommand = valueOf(update.StartCommand)
-		project.database.password = valueOf(update.Password)
-		reply(w, http.StatusOK, "ok", nil)
-	case "POST /v1/projects/database/tls", "POST /v1/projects/database/pgbouncer":
-		var ref struct {
-			ProjectID string `json:"projectId"`
+		if update.StartCommand != nil {
+			project.settings.StartCommand = *update.StartCommand
 		}
-		f.decode(r, &ref)
-		project, ok := f.project(w, ref.ProjectID)
+		f.reply(w, http.StatusOK, "ok", nil)
+	case "POST /v1/projects/database/tls":
+		project, ok := f.databaseFor(w, r)
 		if !ok {
 			return
 		}
-		project.database.tls = project.database.tls || strings.HasSuffix(r.URL.Path, "/tls")
-		project.database.pgbouncer = project.database.pgbouncer || strings.HasSuffix(r.URL.Path, "/pgbouncer")
-		reply(w, http.StatusOK, "ok", nil)
+		project.database.tls = true
+		f.reply(w, http.StatusOK, "ok", nil)
+	case "POST /v1/projects/database/pgbouncer":
+		project, ok := f.databaseFor(w, r)
+		if !ok {
+			return
+		}
+		project.database.pgbouncer = true
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "POST /v1/decrypt":
 		var body struct {
 			Environments []client.NamedValue `json:"environments"`
 		}
 		f.decode(r, &body)
+		if len(body.Environments) != 1 {
+			f.t.Errorf("decrypt got %d values, want 1", len(body.Environments))
+		}
 		for index, value := range body.Environments {
 			body.Environments[index].Value = f.ciphertexts[value.Value]
 		}
-		reply(w, http.StatusOK, "ok", body.Environments)
+		f.reply(w, http.StatusOK, "ok", body.Environments)
 	case "POST /v1/storage/buckets":
 		var body client.CreateBucketRequest
 		f.decode(r, &body)
 		bucket := client.Bucket{ID: f.id("bkt"), Name: body.Name, BucketName: body.Name + "-x1", Region: body.Region, IsPublic: body.IsPublic, URL: "https://" + body.Name + ".s3.brimble.io", ProjectID: body.ProjectID, EnvironmentID: body.EnvironmentID, CorsRules: body.CorsRules, LifecycleRules: body.LifecycleRules}
 		f.buckets[bucket.ID] = &fakeBucket{bucket: bucket, hasObjects: f.bucketsHaveObjects}
-		reply(w, http.StatusCreated, "ok", bucket)
+		f.reply(w, http.StatusCreated, "ok", bucket)
 	case "GET /v1/storage/buckets/:id":
 		bucket, ok := f.bucket(w, parts[3])
 		if !ok {
 			return
 		}
-		reply(w, http.StatusOK, "ok", bucket.bucket)
+		f.reply(w, http.StatusOK, "ok", bucket.bucket)
 	case "PATCH /v1/storage/buckets/:id":
 		bucket, ok := f.bucket(w, parts[3])
 		if !ok {
@@ -339,23 +360,23 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		bucket.bucket.IsPublic = body.IsPublic
 		bucket.bucket.CorsRules = body.CorsRules
 		bucket.bucket.LifecycleRules = body.LifecycleRules
-		reply(w, http.StatusOK, "ok", bucket.bucket)
+		f.reply(w, http.StatusOK, "ok", bucket.bucket)
 	case "DELETE /v1/storage/buckets/:id":
 		bucket, ok := f.bucket(w, parts[3])
 		if !ok {
 			return
 		}
 		if bucket.hasObjects && r.URL.Query().Get("force") != "true" {
-			reply(w, http.StatusBadRequest, "Bucket is not empty", nil)
+			f.reply(w, http.StatusBadRequest, "Bucket is not empty", nil)
 			return
 		}
 		delete(f.buckets, parts[3])
-		reply(w, http.StatusOK, "ok", nil)
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "PUT /v1/storage/buckets/:id/iac":
 		if _, ok := f.bucket(w, parts[3]); !ok {
 			return
 		}
-		reply(w, http.StatusOK, "ok", client.IacOwnership{KeyID: "key-1"})
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "POST /v1/storage/buckets/:id/credentials":
 		bucket, ok := f.bucket(w, parts[3])
 		if !ok {
@@ -369,30 +390,25 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		bucket.credentials = append(bucket.credentials, credential)
 		ciphertext := "U2FsdGVkX1" + credential.ID
 		f.ciphertexts[ciphertext] = "secret-" + credential.ID
-		reply(w, http.StatusCreated, "ok", client.CreatedCredential{ID: credential.ID, AccessKeyID: credential.AccessKeyID, SecretAccessKey: ciphertext, Role: body.Role, Region: "abj", Endpoint: "https://s3.example.com"})
+		f.reply(w, http.StatusCreated, "ok", client.CreatedCredential{ID: credential.ID, AccessKeyID: credential.AccessKeyID, SecretAccessKey: ciphertext, Region: "abj", Endpoint: "https://s3.example.com"})
 	case "GET /v1/storage/buckets/:id/credentials":
 		bucket, ok := f.bucket(w, parts[3])
 		if !ok {
 			return
 		}
-		reply(w, http.StatusOK, "ok", bucket.credentials)
+		f.reply(w, http.StatusOK, "ok", bucket.credentials)
 	case "DELETE /v1/storage/buckets/:id/credentials/:id":
 		bucket, ok := f.bucket(w, parts[3])
 		if !ok {
 			return
 		}
-		kept := []client.Credential{}
-		for _, credential := range bucket.credentials {
-			if credential.ID != parts[5] {
-				kept = append(kept, credential)
-			}
-		}
+		kept := slices.DeleteFunc(slices.Clone(bucket.credentials), func(credential client.Credential) bool { return credential.ID == parts[5] })
 		if len(kept) == len(bucket.credentials) {
-			reply(w, http.StatusNotFound, "Credential not found", nil)
+			f.reply(w, http.StatusNotFound, "Credential not found", nil)
 			return
 		}
 		bucket.credentials = kept
-		reply(w, http.StatusOK, "ok", nil)
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "GET /v1/envs/:id/:id":
 		if _, ok := f.project(w, parts[2]); !ok {
 			return
@@ -405,7 +421,7 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 				listed = append(listed, client.Env{ID: env.ID, Name: env.Name, Value: ciphertext, Environment: env.Environment})
 			}
 		}
-		reply(w, http.StatusOK, "ok", client.EnvList{Envs: listed})
+		f.reply(w, http.StatusOK, "ok", client.EnvList{Envs: listed})
 	case "POST /v1/envs/:id/:id":
 		var body struct {
 			Environments []client.NamedValue `json:"environments"`
@@ -414,28 +430,28 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		for _, value := range body.Environments {
 			f.envs[parts[2]] = append(f.envs[parts[2]], client.Env{ID: f.id("env-var"), Name: value.Name, Value: value.Value, Environment: parts[3]})
 		}
-		reply(w, http.StatusCreated, "ok", body.Environments)
-	case "PATCH /v1/envs/:id/:id", "DELETE /v1/envs/:id/:id":
+		f.reply(w, http.StatusCreated, "ok", body.Environments)
+	case "PATCH /v1/envs/:id/:id":
 		var body struct {
 			Environment client.NamedValue `json:"environment"`
 		}
-		if r.Method == http.MethodPatch {
-			f.decode(r, &body)
-		}
-		envs := f.envs[parts[2]]
-		for index, env := range envs {
-			if env.ID != parts[3] {
-				continue
-			}
-			if r.Method == http.MethodPatch {
-				envs[index].Value = body.Environment.Value
-			} else {
-				f.envs[parts[2]] = append(envs[:index], envs[index+1:]...)
-			}
-			reply(w, http.StatusOK, "ok", nil)
+		f.decode(r, &body)
+		index := slices.IndexFunc(f.envs[parts[2]], func(env client.Env) bool { return env.ID == parts[3] })
+		if index < 0 {
+			f.reply(w, http.StatusNotFound, "Environment variable not found", nil)
 			return
 		}
-		reply(w, http.StatusNotFound, "Environment variable not found", nil)
+		f.envs[parts[2]][index].Value = body.Environment.Value
+		f.reply(w, http.StatusOK, "ok", nil)
+	case "DELETE /v1/envs/:id/:id":
+		envs := f.envs[parts[2]]
+		kept := slices.DeleteFunc(slices.Clone(envs), func(env client.Env) bool { return env.ID == parts[3] })
+		if len(kept) == len(envs) {
+			f.reply(w, http.StatusNotFound, "Environment variable not found", nil)
+			return
+		}
+		f.envs[parts[2]] = kept
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "POST /v1/domains/:id":
 		var body client.CreateDomainRequest
 		f.decode(r, &body)
@@ -447,148 +463,145 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 				created = append(created, client.CreatedDomain{ID: domain.id, Name: strings.ToUpper(name)})
 			}
 		}
-		reply(w, http.StatusCreated, "ok", created)
+		f.reply(w, http.StatusCreated, "ok", created)
 	case "GET /v1/domains/:id":
 		domain, ok := f.domains[parts[2]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Domain not found", nil)
+			f.reply(w, http.StatusNotFound, "Domain not found", nil)
 			return
 		}
-		reply(w, http.StatusOK, "ok", client.Domain{ID: domain.id, Project: &client.DomainProject{ID: domain.projectID}, Settings: client.DomainSettings{Records: []client.DNSRecord{{Type: "CNAME", Name: parts[2], Value: "gateway.brimble.app"}}}})
+		f.reply(w, http.StatusOK, "ok", client.Domain{ID: domain.id, Project: &client.DomainProject{ID: domain.projectID}, Settings: client.DomainSettings{Records: []client.DNSRecord{{Type: "CNAME", Name: parts[2], Value: "gateway.brimble.app"}}}})
 	case "DELETE /v1/domains/:id/:id":
 		for name, domain := range f.domains {
 			if domain.id == parts[2] {
 				delete(f.domains, name)
-				reply(w, http.StatusOK, "ok", nil)
+				f.reply(w, http.StatusOK, "ok", nil)
 				return
 			}
 		}
-		reply(w, http.StatusNotFound, "Domain not found", nil)
+		f.reply(w, http.StatusNotFound, "Domain not found", nil)
 	case "GET /v1/regions":
-		reply(w, http.StatusOK, "ok", client.RegionCatalog{Providers: []client.RegionProvider{{Regions: []client.Region{{ID: "region-1", Name: "Frankfurt", Type: "compute", Country: "DE", Available: true}}}}})
+		f.reply(w, http.StatusOK, "ok", client.RegionCatalog{Providers: []client.RegionProvider{{Regions: []client.Region{{ID: "region-1", Name: "Frankfurt", Type: "compute", Country: "DE", Available: true}}}}})
 	case "GET /v1/storage/regions":
-		reply(w, http.StatusOK, "ok", client.StorageRegionList{Regions: []client.StorageRegion{{ID: "abj", Name: "Abuja"}}})
+		f.reply(w, http.StatusOK, "ok", client.StorageRegionList{Regions: []client.StorageRegion{{ID: "abj", Name: "Abuja"}}})
 	case "GET /v1/environments":
 		environments := []fakeEnvironment{}
 		for _, environment := range f.environments {
 			environments = append(environments, *environment)
 		}
-		reply(w, http.StatusOK, "ok", environments)
+		f.reply(w, http.StatusOK, "ok", environments)
 	case "POST /v1/volumes":
 		var body client.CreateVolumeRequest
 		f.decode(r, &body)
 		volume := &client.Volume{ID: f.id("vol"), Name: body.Name, Type: body.Type, Size: body.SizeGB, Region: &client.VolumeRegion{ID: body.Region}}
 		f.volumes[volume.ID] = volume
-		reply(w, http.StatusCreated, "ok", volume)
+		f.reply(w, http.StatusCreated, "ok", volume)
 	case "GET /v1/volumes/:id":
 		volume, ok := f.volumes[parts[2]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Volume not found", nil)
+			f.reply(w, http.StatusNotFound, "Volume not found", nil)
 			return
 		}
-		reply(w, http.StatusOK, "ok", volume)
+		f.reply(w, http.StatusOK, "ok", volume)
 	case "DELETE /v1/volumes/:id":
 		volume, ok := f.volumes[parts[2]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Volume not found", nil)
+			f.reply(w, http.StatusNotFound, "Volume not found", nil)
 			return
 		}
 		if volume.AttachedProjectID != "" {
-			reply(w, http.StatusBadRequest, "Volume is attached; detach it before deleting", nil)
+			f.reply(w, http.StatusBadRequest, "Volume is attached; detach it before deleting", nil)
 			return
 		}
 		delete(f.volumes, parts[2])
-		reply(w, http.StatusNoContent, "ok", nil)
+		f.reply(w, http.StatusNoContent, "ok", nil)
 	case "POST /v1/projects/:id/volume/detach":
 		project, ok := f.project(w, parts[2])
 		if !ok {
 			return
 		}
 		if project.volumeID == "" {
-			reply(w, http.StatusBadRequest, "No volume attached", nil)
+			f.reply(w, http.StatusBadRequest, "No volume attached", nil)
 			return
 		}
 		f.detach(project)
-		reply(w, http.StatusOK, "ok", map[string]any{"id": parts[2], "redeployQueued": true})
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "POST /v1/autoscaling":
 		var body client.AutoscalingGroupRequest
 		f.decode(r, &body)
 		group := &client.AutoscalingGroup{ID: f.id("asg"), Replicas: 1, MinContainers: 1, MaxContainers: 10}
 		applyGroup(group, body)
 		f.groups[group.ID] = group
-		reply(w, http.StatusCreated, "ok", group)
+		f.reply(w, http.StatusCreated, "ok", group)
 	case "GET /v1/autoscaling/:id":
 		group, ok := f.groups[parts[2]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Autoscaling group not found", nil)
+			f.reply(w, http.StatusNotFound, "Autoscaling group not found", nil)
 			return
 		}
-		reply(w, http.StatusOK, "ok", group)
+		f.reply(w, http.StatusOK, "ok", group)
 	case "PUT /v1/autoscaling/:id":
 		group, ok := f.groups[parts[2]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Autoscaling group not found", nil)
+			f.reply(w, http.StatusNotFound, "Autoscaling group not found", nil)
 			return
 		}
 		var body client.AutoscalingGroupRequest
 		f.decode(r, &body)
 		applyGroup(group, body)
-		if f.failGroupReadAfterUpdate {
-			f.failGroupReadAfterUpdate = false
-			f.failNext["GET /v1/autoscaling/:id"]++
-		}
-		reply(w, http.StatusOK, "Group updated", struct{}{})
+		f.reply(w, http.StatusOK, "Group updated", nil)
 	case "DELETE /v1/autoscaling/:id":
 		for _, project := range f.projects {
 			if project.settings.AutoscalingGroup == parts[2] {
-				reply(w, http.StatusConflict, "You currently have projects associated with this autoscaling group", nil)
+				f.reply(w, http.StatusConflict, "You currently have projects associated with this autoscaling group", nil)
 				return
 			}
 		}
 		group := f.groups[parts[2]]
 		delete(f.groups, parts[2])
-		reply(w, http.StatusOK, "ok", group)
+		f.reply(w, http.StatusOK, "ok", group)
 	case "POST /v1/projects/:id/alert-rules":
 		if _, ok := f.project(w, parts[2]); !ok {
 			return
 		}
 		var body client.AlertRuleRequest
 		f.decode(r, &body)
-		rule := &client.AlertRule{ID: f.id("rule"), ProjectID: parts[2], Enabled: true, CooldownSeconds: 1800}
+		rule := &client.AlertRule{ID: f.id("rule"), Enabled: true, CooldownSeconds: 1800}
 		if message := applyRule(rule, body); message != "" {
-			reply(w, http.StatusBadRequest, message, nil)
+			f.reply(w, http.StatusBadRequest, message, nil)
 			return
 		}
-		f.alertRules[rule.ID] = rule
-		reply(w, http.StatusCreated, "ok", rule)
+		f.alertRules[parts[2]+"/"+rule.ID] = rule
+		f.reply(w, http.StatusCreated, "ok", rule)
 	case "GET /v1/projects/:id/alert-rules/:id":
-		rule, ok := f.alertRules[parts[4]]
-		if !ok || rule.ProjectID != parts[2] {
-			reply(w, http.StatusNotFound, "Alert rule not found", nil)
+		rule, ok := f.alertRules[parts[2]+"/"+parts[4]]
+		if !ok {
+			f.reply(w, http.StatusNotFound, "Alert rule not found", nil)
 			return
 		}
-		reply(w, http.StatusOK, "ok", rule)
+		f.reply(w, http.StatusOK, "ok", rule)
 	case "PATCH /v1/projects/:id/alert-rules/:id":
-		rule, ok := f.alertRules[parts[4]]
+		rule, ok := f.alertRules[parts[2]+"/"+parts[4]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Alert rule not found", nil)
+			f.reply(w, http.StatusNotFound, "Alert rule not found", nil)
 			return
 		}
 		var body client.AlertRuleRequest
 		f.decode(r, &body)
 		if message := applyRule(rule, body); message != "" {
-			reply(w, http.StatusBadRequest, message, nil)
+			f.reply(w, http.StatusBadRequest, message, nil)
 			return
 		}
-		reply(w, http.StatusOK, "ok", rule)
+		rule.Enabled = body.Enabled
+		f.reply(w, http.StatusOK, "ok", rule)
 	case "DELETE /v1/projects/:id/alert-rules/:id":
-		rule, ok := f.alertRules[parts[4]]
+		rule, ok := f.alertRules[parts[2]+"/"+parts[4]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Alert rule not found", nil)
+			f.reply(w, http.StatusNotFound, "Alert rule not found", nil)
 			return
 		}
-		delete(f.alertRules, parts[4])
-		reply(w, http.StatusOK, "ok", rule)
+		delete(f.alertRules, parts[2]+"/"+parts[4])
+		f.reply(w, http.StatusOK, "ok", rule)
 	case "PATCH /v1/projects/:id/alerting":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -599,10 +612,10 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		f.decode(r, &body)
 		project.settings.AlertingEnabled = &body.Enabled
-		reply(w, http.StatusOK, "ok", map[string]bool{"alerting_enabled": body.Enabled})
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "POST /v1/drains":
 		if len(f.drains) >= 2 {
-			reply(w, http.StatusBadRequest, "drain_limit_reached", nil)
+			f.reply(w, http.StatusBadRequest, "drain_limit_reached", nil)
 			return
 		}
 		var body client.LogDrainRequest
@@ -611,32 +624,32 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		applyDrainBody(drain, body)
 		f.drains[drain.ID] = drain
 		f.drainOrder = append(f.drainOrder, drain.ID)
-		reply(w, http.StatusOK, "ok", drain)
+		f.reply(w, http.StatusOK, "ok", drain)
 	case "GET /v1/drains/:id":
 		drain, ok := f.drains[parts[2]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Log drain not found", nil)
+			f.reply(w, http.StatusNotFound, "Log drain not found", nil)
 			return
 		}
-		reply(w, http.StatusOK, "ok", drain)
+		f.reply(w, http.StatusOK, "ok", drain)
 	case "PATCH /v1/drains/:id":
 		drain, ok := f.drains[parts[2]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Log drain not found", nil)
+			f.reply(w, http.StatusNotFound, "Log drain not found", nil)
 			return
 		}
 		var body client.LogDrainRequest
 		f.decode(r, &body)
 		applyDrainBody(drain, body)
-		reply(w, http.StatusOK, "ok", drain)
+		f.reply(w, http.StatusOK, "ok", drain)
 	case "DELETE /v1/drains/:id":
 		drain, ok := f.drains[parts[2]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Log drain not found", nil)
+			f.reply(w, http.StatusNotFound, "Log drain not found", nil)
 			return
 		}
 		delete(f.drains, parts[2])
-		reply(w, http.StatusOK, "ok", drain)
+		f.reply(w, http.StatusOK, "ok", drain)
 	case "GET /v1/projects/:id/drains":
 		if _, ok := f.project(w, parts[2]); !ok {
 			return
@@ -647,19 +660,19 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 				drains = append(drains, client.ProjectDrain{ID: id, Subscription: client.DrainSubscription{Enabled: f.subscriptions[parts[2]+"/"+id]}})
 			}
 		}
-		reply(w, http.StatusOK, "ok", drains)
+		f.reply(w, http.StatusOK, "ok", drains)
 	case "PATCH /v1/projects/:id/drains/:id/subscription":
 		if _, ok := f.project(w, parts[2]); !ok {
 			return
 		}
 		if _, ok := f.drains[parts[4]]; !ok {
-			reply(w, http.StatusNotFound, "Log drain not found", nil)
+			f.reply(w, http.StatusNotFound, "Log drain not found", nil)
 			return
 		}
 		var body client.DrainSubscription
 		f.decode(r, &body)
 		f.subscriptions[parts[2]+"/"+parts[4]] = body.Enabled
-		reply(w, http.StatusOK, "ok", client.ProjectDrain{ID: parts[4], Subscription: body})
+		f.reply(w, http.StatusOK, "ok", client.ProjectDrain{ID: parts[4], Subscription: body})
 	case "POST /v1/projects/database/:id/users":
 		if _, ok := f.project(w, parts[3]); !ok {
 			return
@@ -668,7 +681,7 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		f.decode(r, &body)
 		for _, user := range f.databaseUsers {
 			if user.Username == body.Username {
-				reply(w, http.StatusBadRequest, "A user named "+body.Username+" already exists on this database", nil)
+				f.reply(w, http.StatusBadRequest, "A user named "+body.Username+" already exists on this database", nil)
 				return
 			}
 		}
@@ -678,39 +691,35 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			password = "generated-" + user.ID
 		}
 		f.databaseUsers[user.ID] = user
-		if f.failDecryptAfterUserCreate {
-			f.failDecryptAfterUserCreate = false
-			f.failNext["POST /v1/decrypt"]++
-		}
 		created := *user
 		created.Password = "U2FsdGVkX1" + user.ID
 		f.ciphertexts[created.Password] = password
-		reply(w, http.StatusOK, "ok", created)
+		f.reply(w, http.StatusOK, "ok", created)
 	case "GET /v1/projects/database/:id/users/:id":
 		user, ok := f.databaseUsers[parts[5]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Database user not found", nil)
+			f.reply(w, http.StatusNotFound, "Database user not found", nil)
 			return
 		}
-		reply(w, http.StatusOK, "ok", user)
+		f.reply(w, http.StatusOK, "ok", user)
 	case "PATCH /v1/projects/database/:id/users/:id":
 		user, ok := f.databaseUsers[parts[5]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Database user not found", nil)
+			f.reply(w, http.StatusNotFound, "Database user not found", nil)
 			return
 		}
 		var body client.UpdateDatabaseUserRequest
 		f.decode(r, &body)
 		user.Permission = body.Permission
 		user.Databases = body.Databases
-		reply(w, http.StatusOK, "ok", user)
+		f.reply(w, http.StatusOK, "ok", user)
 	case "DELETE /v1/projects/database/:id/users/:id":
 		if _, ok := f.databaseUsers[parts[5]]; !ok {
-			reply(w, http.StatusNotFound, "Database user not found", nil)
+			f.reply(w, http.StatusNotFound, "Database user not found", nil)
 			return
 		}
 		delete(f.databaseUsers, parts[5])
-		reply(w, http.StatusOK, "ok", struct{}{})
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "POST /v1/storage/buckets/:id/link-projects":
 		bucket, ok := f.bucket(w, parts[3])
 		if !ok {
@@ -727,14 +736,13 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 				credentialID = f.id("cred")
 			}
 			if !f.hideNewLinks {
-				f.links[bucket.bucket.ID] = append(f.links[bucket.bucket.ID], client.LinkedProject{ProjectID: link.ProjectID, Name: "api", CredentialID: credentialID})
+				f.links[bucket.bucket.ID] = append(f.links[bucket.bucket.ID], client.LinkedProject{ProjectID: link.ProjectID, CredentialID: credentialID})
 			}
-			result.Linked = append(result.Linked, link.ProjectID)
 			if f.skipLinkEnv {
-				result.Skipped = append(result.Skipped, client.SkippedBucketEnv{ProjectID: link.ProjectID, Key: "AWS_REGION", Reason: "existing value is not a reference to this bucket"})
+				result.Skipped = append(result.Skipped, client.SkippedBucketEnv{Key: "AWS_REGION", Reason: "existing value is not a reference to this bucket"})
 			}
 		}
-		reply(w, http.StatusOK, "ok", result)
+		f.reply(w, http.StatusOK, "ok", result)
 	case "POST /v1/storage/buckets/:id/unlink-projects":
 		bucket, ok := f.bucket(w, parts[3])
 		if !ok {
@@ -744,27 +752,21 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			ProjectIDs []string `json:"projectIds"`
 		}
 		f.decode(r, &body)
-		kept := []client.LinkedProject{}
-		for _, link := range f.links[bucket.bucket.ID] {
-			if !slices.Contains(body.ProjectIDs, link.ProjectID) {
-				kept = append(kept, link)
-			}
-		}
-		f.links[bucket.bucket.ID] = kept
-		reply(w, http.StatusOK, "ok", map[string][]string{"unlinked": body.ProjectIDs})
+		f.links[bucket.bucket.ID] = slices.DeleteFunc(f.links[bucket.bucket.ID], func(link client.LinkedProject) bool { return slices.Contains(body.ProjectIDs, link.ProjectID) })
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "GET /v1/storage/buckets/:id/linked-projects":
 		bucket, ok := f.bucket(w, parts[3])
 		if !ok {
 			return
 		}
-		reply(w, http.StatusOK, "ok", f.links[bucket.bucket.ID])
+		f.reply(w, http.StatusOK, "ok", f.links[bucket.bucket.ID])
 	case "GET /v1/networking/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
 			return
 		}
 		f.sawNetworkingRead = f.projectStatusAfterNetworkRead != 0
-		reply(w, http.StatusOK, "ok", map[string]client.NetworkSettings{"settings": *f.networkSettings(project, parts[2])})
+		f.reply(w, http.StatusOK, "ok", map[string]client.NetworkSettings{"settings": *f.networkSettings(project, parts[2])})
 	case "PATCH /v1/networking/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -774,21 +776,21 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		f.decode(r, settings)
 		if f.failNetworkSync {
 			f.failNetworkSync = false
-			reply(w, http.StatusServiceUnavailable, "Network settings could not be applied. Please try again.", nil)
+			f.reply(w, http.StatusServiceUnavailable, "Network settings could not be applied. Please try again.", nil)
 			return
 		}
-		reply(w, http.StatusOK, "ok", map[string]client.NetworkSettings{"settings": *settings})
+		f.reply(w, http.StatusOK, "ok", map[string]client.NetworkSettings{"settings": *settings})
 	case "GET /v1/ratelimits/:id":
 		if _, ok := f.project(w, parts[2]); !ok {
 			return
 		}
-		reply(w, http.StatusOK, "ok", f.rateLimitSettings(parts[2]))
+		f.reply(w, http.StatusOK, "ok", f.rateLimitSettings(parts[2]))
 	case "PATCH /v1/ratelimits/:id":
 		if _, ok := f.project(w, parts[2]); !ok {
 			return
 		}
 		if f.noRateLimitPlan {
-			reply(w, http.StatusPaymentRequired, "This feature is not available for your subscription. Please upgrade your plan.", nil)
+			f.reply(w, http.StatusPaymentRequired, "This feature is not available for your subscription. Please upgrade your plan.", nil)
 			return
 		}
 		var body client.RateLimits
@@ -807,107 +809,97 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		reply(w, http.StatusOK, "ok", limits)
+		f.reply(w, http.StatusOK, "ok", limits)
 	case "POST /v1/projects/:id/config-files":
 		if _, ok := f.project(w, parts[2]); !ok {
 			return
 		}
 		var body client.ConfigFileRequest
 		f.decode(r, &body)
-		file := &fakeConfigFile{projectID: parts[2], file: client.ConfigFile{ID: f.id("file"), Name: body.Name, MountPath: resolveMountPath(body.MountPath, body.Name), Visibility: "secret", Content: valueOf(body.Content)}}
+		file := &client.ConfigFile{ID: f.id("file"), Name: body.Name, MountPath: resolveMountPath(body.MountPath, body.Name), Visibility: "secret", Content: valueOf(body.Content)}
 		if body.Visibility == "public" {
-			file.file.Visibility = "public"
+			file.Visibility = "public"
 		}
-		f.configFiles[file.file.ID] = file
-		reply(w, http.StatusCreated, "ok", maskedFile(file.file))
+		f.configFiles[file.ID] = file
+		f.reply(w, http.StatusCreated, "ok", maskedFile(*file))
 	case "GET /v1/projects/:id/config-files/:id":
 		file, ok := f.configFiles[parts[4]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Config file not found", nil)
+			f.reply(w, http.StatusNotFound, "Config file not found", nil)
 			return
 		}
 		if r.URL.Query().Get("reveal") == "true" {
-			reply(w, http.StatusOK, "ok", file.file)
+			f.reply(w, http.StatusOK, "ok", *file)
 			return
 		}
-		reply(w, http.StatusOK, "ok", maskedFile(file.file))
+		f.reply(w, http.StatusOK, "ok", maskedFile(*file))
 	case "PATCH /v1/projects/:id/config-files/:id":
 		file, ok := f.configFiles[parts[4]]
 		if !ok {
-			reply(w, http.StatusNotFound, "Config file not found", nil)
+			f.reply(w, http.StatusNotFound, "Config file not found", nil)
 			return
 		}
 		var body client.ConfigFileRequest
 		f.decode(r, &body)
-		file.file.Name = body.Name
-		file.file.MountPath = resolveMountPath(body.MountPath, body.Name)
-		file.file.Visibility = body.Visibility
+		file.Name = body.Name
+		file.MountPath = resolveMountPath(body.MountPath, body.Name)
+		file.Visibility = body.Visibility
 		if body.Content != nil {
-			file.file.Content = *body.Content
-			reply(w, http.StatusOK, "ok", file.file)
+			file.Content = *body.Content
+			f.reply(w, http.StatusOK, "ok", *file)
 			return
 		}
-		reply(w, http.StatusOK, "ok", maskedFile(file.file))
+		f.reply(w, http.StatusOK, "ok", maskedFile(*file))
 	case "DELETE /v1/projects/:id/config-files/:id":
 		if _, ok := f.configFiles[parts[4]]; !ok {
-			reply(w, http.StatusNotFound, "Config file not found", nil)
+			f.reply(w, http.StatusNotFound, "Config file not found", nil)
 			return
 		}
 		delete(f.configFiles, parts[4])
-		reply(w, http.StatusOK, "ok", map[string]bool{"success": true})
-	case "PUT /v1/projects/maintenance/:id", "PUT /v1/projects/password-protect/:id":
-		project, ok := f.project(w, parts[3])
-		if !ok {
-			return
-		}
-		if f.freePlan {
-			reply(w, http.StatusPaymentRequired, "This feature is not available for your subscription. Please upgrade your plan.", nil)
-			return
-		}
-		var body struct {
-			Maintenance     bool   `json:"maintenance"`
-			PasswordEnabled bool   `json:"passwordEnabled"`
-			Password        string `json:"password"`
-		}
-		f.decode(r, &body)
-		if parts[2] == "maintenance" {
-			project.maintenance = body.Maintenance
-		} else {
-			project.password = body.Password
-		}
-		reply(w, http.StatusOK, "ok", map[string]string{"id": parts[3]})
-	case "PUT /v1/projects/preview-deployments/:id", "PUT /v1/projects/cross-environment-access/:id", "PUT /v1/projects/preview-branch-filter/:id":
+		f.reply(w, http.StatusOK, "ok", nil)
+	case "PUT /v1/projects/maintenance/:id", "PUT /v1/projects/password-protect/:id", "PUT /v1/projects/preview-deployments/:id", "PUT /v1/projects/cross-environment-access/:id", "PUT /v1/projects/preview-branch-filter/:id":
 		project, ok := f.project(w, parts[3])
 		if !ok {
 			return
 		}
 		var body struct {
-			Enabled bool   `json:"enabled"`
-			Pattern string `json:"pattern"`
+			Maintenance bool   `json:"maintenance"`
+			Password    string `json:"password"`
+			Enabled     bool   `json:"enabled"`
+			Pattern     string `json:"pattern"`
 		}
 		f.decode(r, &body)
+		paid := parts[2] == "maintenance" || parts[2] == "password-protect"
+		if paid && f.freePlan {
+			f.reply(w, http.StatusPaymentRequired, "This feature is not available for your subscription. Please upgrade your plan.", nil)
+			return
+		}
 		switch parts[2] {
+		case "maintenance":
+			project.maintenance = body.Maintenance
+		case "password-protect":
+			project.password = body.Password
 		case "preview-deployments":
 			project.previews = body.Enabled
-		case "cross-environment-access":
+		case "preview-branch-filter":
+			project.branchFilter = body.Pattern
+		default:
 			if project.settings.ServiceType == "static" {
-				reply(w, http.StatusBadRequest, "Static sites have no internal URL to open up", nil)
+				f.reply(w, http.StatusBadRequest, "Static sites have no internal URL to open up", nil)
 				return
 			}
 			project.crossEnv = body.Enabled
-		default:
-			project.branchFilter = body.Pattern
 		}
-		reply(w, http.StatusOK, "ok", map[string]string{"id": parts[3]})
+		f.reply(w, http.StatusOK, "ok", nil)
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
 			return
 		}
-		reply(w, http.StatusOK, "ok", client.DeployLogList{Logs: project.logs})
+		f.reply(w, http.StatusOK, "ok", client.DeployLogList{Logs: project.logs})
 	default:
 		f.t.Errorf("fake core has no route for %s %s", r.Method, r.URL.Path)
-		reply(w, http.StatusNotFound, "no route", nil)
+		f.reply(w, http.StatusNotFound, "no route", nil)
 	}
 }
 
@@ -931,27 +923,47 @@ func routePattern(path string) string {
 	return "/" + strings.Join(parts, "/")
 }
 
-func (f *fakeCore) decode(r *http.Request, out any) {
+func (f *fakeCore) decode(r *http.Request, targets ...any) {
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
 		f.t.Errorf("read body: %v", err)
 		return
 	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		f.t.Errorf("decode body %s: %v", raw, err)
+	for _, target := range targets {
+		if err := json.Unmarshal(raw, target); err != nil {
+			f.t.Errorf("decode body %s: %v", raw, err)
+		}
 	}
 }
 
-func reply(w http.ResponseWriter, status int, message string, data any) {
+type fakeEnvelope struct {
+	Message string `json:"message"`
+	Data    any    `json:"data"`
+}
+
+func (f *fakeCore) reply(w http.ResponseWriter, status int, message string, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"message": message, "data": data})
+	if status == http.StatusNoContent {
+		return
+	}
+	if err := json.NewEncoder(w).Encode(fakeEnvelope{Message: message, Data: data}); err != nil {
+		f.t.Errorf("encode reply: %v", err)
+	}
+}
+
+func (f *fakeCore) databaseFor(w http.ResponseWriter, r *http.Request) (*fakeProject, bool) {
+	var ref struct {
+		ProjectID string `json:"projectId"`
+	}
+	f.decode(r, &ref)
+	return f.project(w, ref.ProjectID)
 }
 
 func (f *fakeCore) project(w http.ResponseWriter, id string) (*fakeProject, bool) {
 	project, ok := f.projects[id]
 	if !ok {
-		reply(w, http.StatusNotFound, "Project not found", nil)
+		f.reply(w, http.StatusNotFound, "Project not found", nil)
 	}
 	return project, ok
 }
@@ -1005,8 +1017,11 @@ func (f *fakeCore) createProject(w http.ResponseWriter, r *http.Request) {
 	}
 	settings.AutoscalingGroup = body.AutoscalingGroup
 	project := &fakeProject{environmentID: body.EnvironmentID, settings: settings}
+	if body.Git != "DOCKER" {
+		project.repo = &client.ProjectRepo{Name: body.Repo.Name, Git: body.Git, Branch: body.Repo.Branch, InstallationID: json.Number(body.InstallationID)}
+	}
 	if message := f.attachVolume(project, body.VolumeID, body.DiskSize, body.MountPath); message != "" {
-		reply(w, http.StatusBadRequest, message, nil)
+		f.reply(w, http.StatusBadRequest, message, nil)
 		return
 	}
 	f.projects[settings.ID] = project
@@ -1014,7 +1029,7 @@ func (f *fakeCore) createProject(w http.ResponseWriter, r *http.Request) {
 	if !f.skipDeployLog {
 		logID = f.deploy(project)
 	}
-	reply(w, http.StatusCreated, "ok", client.CreatedProject{ID: settings.ID, Name: settings.Name, LogID: logID})
+	f.reply(w, http.StatusCreated, "ok", client.CreatedProject{ID: settings.ID, LogID: logID})
 }
 
 func (f *fakeCore) applySettings(project *fakeProject, update client.UpdateSettingsRequest) bool {
@@ -1141,9 +1156,6 @@ func applyRule(rule *client.AlertRule, body client.AlertRuleRequest) string {
 	if body.CooldownSeconds > 0 {
 		rule.CooldownSeconds = body.CooldownSeconds
 	}
-	if body.Enabled != nil {
-		rule.Enabled = *body.Enabled
-	}
 	return ""
 }
 
@@ -1242,6 +1254,7 @@ func (f *fakeCore) projectView(project *fakeProject) client.Project {
 		InternalURL:                project.settings.Name + ".internal:8000",
 		VolumeMount:                project.volumeMount,
 		Framework:                  project.framework,
+		Repo:                       project.repo,
 		Maintenance:                project.maintenance,
 		PreviewDeploymentsEnabled:  project.previews,
 		PreviewBranchFilterEnabled: project.branchFilter != "",
@@ -1269,10 +1282,6 @@ func (f *fakeCore) projectView(project *fakeProject) client.Project {
 func (f *fakeCore) createDatabase(w http.ResponseWriter, r *http.Request) {
 	var body client.CreateDatabaseRequest
 	f.decode(r, &body)
-	if f.failSettingsAfterDatabaseCreate {
-		f.failSettingsAfterDatabaseCreate = false
-		f.failNext["GET /v1/projects/:id/settings"]++
-	}
 	settings := client.ProjectSettings{ID: f.id("db"), Name: body.Name, ServiceType: "database", Configurations: body.Configurations, StartCommand: valueOf(body.StartCommand)}
 	status := "ACTIVE"
 	if f.databasePhase != "ready" {
@@ -1284,13 +1293,13 @@ func (f *fakeCore) createDatabase(w http.ResponseWriter, r *http.Request) {
 		status:        status,
 		database:      &fakeDatabase{tls: body.TLSEnabled, pgbouncer: body.PgBouncerEnabled, phase: f.databasePhase, environments: body.Environments},
 	}
-	reply(w, http.StatusCreated, "ok", client.CreatedDatabase{ID: settings.ID, Name: body.Name})
+	f.reply(w, http.StatusCreated, "ok", client.CreatedDatabase{ID: settings.ID})
 }
 
 func (f *fakeCore) bucket(w http.ResponseWriter, id string) (*fakeBucket, bool) {
 	bucket, ok := f.buckets[id]
 	if !ok {
-		reply(w, http.StatusNotFound, "Storage bucket not found", nil)
+		f.reply(w, http.StatusNotFound, "Storage bucket not found", nil)
 	}
 	return bucket, ok
 }

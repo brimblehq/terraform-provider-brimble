@@ -6,8 +6,6 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
-
-	"github.com/brimblehq/terraform-provider-brimble/internal/client"
 )
 
 func envVar(name, value, environment string) string {
@@ -24,7 +22,7 @@ func TestEnvVarLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(envVar("DATABASE_URL", "postgres://one", "")),
@@ -54,7 +52,7 @@ func TestEnvVarInPreviewAndDrift(t *testing.T) {
 	config := core.config(envVar("FEATURE", "on", `  environment = "preview"`))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: config},
 			{
@@ -75,7 +73,7 @@ func TestEnvVarInPreviewAndDrift(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.envs = map[string][]client.Env{}
+					clear(core.envs)
 				},
 				Config:             config,
 				PlanOnly:           true,
@@ -85,7 +83,7 @@ func TestEnvVarInPreviewAndDrift(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.projects = map[string]*fakeProject{}
+					clear(core.projects)
 				},
 				Config:             config,
 				PlanOnly:           true,
@@ -104,7 +102,7 @@ func TestEnvVarValidation(t *testing.T) {
 	}
 	for message, config := range cases {
 		resource.UnitTest(t, resource.TestCase{
-			ProtoV6ProviderFactories: core.providers(),
+			ProtoV6ProviderFactories: providerFactories(),
 			Steps:                    []resource.TestStep{{Config: core.config(config), ExpectError: regexp.MustCompile(message)}},
 		})
 	}
@@ -114,7 +112,7 @@ func TestEnvVarImportErrors(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(envVar("A", "1", ""))},
 			{ResourceName: "brimble_env_var.var", ImportState: true, ImportStateId: "not-enough-parts", ExpectError: regexp.MustCompile("Invalid import ID")},
@@ -135,7 +133,7 @@ func TestEnvVarReportsCoreErrors(t *testing.T) {
 	config := core.config(envVar("A", "1", ""))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/envs/:id/:id") },
@@ -143,7 +141,7 @@ func TestEnvVarReportsCoreErrors(t *testing.T) {
 				ExpectError: regexp.MustCompile("Unable to create environment variable"),
 			},
 			{
-				PreConfig:   func() { core.failNext["GET /v1/envs/:id/:id"] = 1 },
+				PreConfig:   func() { core.fail("GET /v1/envs/:id/:id") },
 				Config:      core.config(envVar("B", "1", "")),
 				ExpectError: regexp.MustCompile("Unable to find the new environment variable"),
 			},
@@ -172,22 +170,20 @@ func TestEnvVarReportsCoreErrors(t *testing.T) {
 	})
 }
 
-func domain(name string) string {
-	return imageService("") + `
+var domainConfig = imageService("") + `
 resource "brimble_domain" "app" {
   project_id = brimble_service.api.id
-  name       = "` + name + `"
+  name       = "example.com"
 }`
-}
 
 func TestDomainLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
-				Config: core.config(domain("example.com")),
+				Config: core.config(domainConfig),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("brimble_domain.app", "dns_records.0.type", "CNAME"),
 					resource.TestCheckResourceAttr("brimble_domain.app", "dns_records.0.value", "gateway.brimble.app"),
@@ -206,7 +202,7 @@ func TestDomainLifecycle(t *testing.T) {
 					defer core.mu.Unlock()
 					delete(core.domains, "example.com")
 				},
-				Config:             core.config(domain("example.com")),
+				Config:             core.config(domainConfig),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: true,
 			},
@@ -216,10 +212,10 @@ func TestDomainLifecycle(t *testing.T) {
 
 func TestDomainReportsCoreErrors(t *testing.T) {
 	core := newFakeCore(t)
-	config := core.config(domain("example.com"))
+	config := core.config(domainConfig)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/domains/:id") },
@@ -234,7 +230,7 @@ func TestDomainReportsCoreErrors(t *testing.T) {
 			{
 				PreConfig: func() {
 					core.skipDomainInResponse = false
-					core.domains = map[string]fakeDomain{}
+					clear(core.domains)
 					core.fail("GET /v1/domains/:id")
 				},
 				Config:      config,

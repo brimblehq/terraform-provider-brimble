@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	stdpath "path"
 	"strings"
 
@@ -78,7 +79,7 @@ func (r *configFileResource) ValidateConfig(ctx context.Context, req resource.Va
 	}
 	name := config.Name.ValueString()
 	if !config.Name.IsUnknown() && (name == "" || len(name) > maxConfigFileName) {
-		resp.Diagnostics.AddAttributeError(path.Root("name"), "Invalid name", "name must be 1 to 64 characters.")
+		resp.Diagnostics.AddAttributeError(path.Root("name"), "Invalid name", fmt.Sprintf("name must be 1 to %d characters.", maxConfigFileName))
 	}
 	if visibility := config.Visibility.ValueString(); !config.Visibility.IsNull() && !config.Visibility.IsUnknown() && visibility != secretVisibility && visibility != publicVisibility {
 		resp.Diagnostics.AddAttributeError(path.Root("visibility"), "Unknown visibility", "visibility must be secret or public.")

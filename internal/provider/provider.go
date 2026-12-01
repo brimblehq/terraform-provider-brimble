@@ -82,8 +82,8 @@ func (p *brimbleProvider) Configure(ctx context.Context, req provider.ConfigureR
 }
 
 func configOrEnv(value types.String, env, fallback string) string {
-	if !value.IsNull() && value.ValueString() != "" {
-		return value.ValueString()
+	if configured := value.ValueString(); configured != "" {
+		return configured
 	}
 	if fromEnv := os.Getenv(env); fromEnv != "" {
 		return fromEnv

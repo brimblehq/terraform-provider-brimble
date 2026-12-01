@@ -13,11 +13,10 @@ resource "brimble_environment" "staging" {
 }`
 
 func TestProviderNeedsAnAPIKey(t *testing.T) {
-	core := newFakeCore(t)
 	t.Setenv("BRIMBLE_API_KEY", "")
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config:      `provider "brimble" {}` + environmentConfig,
 			ExpectError: regexp.MustCompile("Missing API key"),
@@ -30,7 +29,7 @@ func TestProviderRefusesAKeyWithoutTheIaCScope(t *testing.T) {
 	core.denyAccess = true
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config:      core.config(environmentConfig),
 			ExpectError: regexp.MustCompile("needs the iac.manage scope"),
@@ -45,7 +44,7 @@ func TestProviderReadsTheEnvironment(t *testing.T) {
 	t.Setenv("BRIMBLE_TEAM_ID", "team-1")
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config: `provider "brimble" {}` + environmentConfig,
 			Check:  resource.TestCheckResourceAttr("brimble_environment.staging", "slug", "staging"),

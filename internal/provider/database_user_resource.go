@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -90,10 +91,10 @@ func (r *databaseUserResource) ValidateConfig(ctx context.Context, req resource.
 		resp.Diagnostics.AddAttributeError(path.Root("permission"), "Unknown permission", "permission must be readonly or readwrite.")
 	}
 	if count := len(config.Databases.Elements()); !config.Databases.IsUnknown() && (count == 0 || count > maxUserDatabases) {
-		resp.Diagnostics.AddAttributeError(path.Root("databases"), "Invalid databases", "List 1 to 50 databases.")
+		resp.Diagnostics.AddAttributeError(path.Root("databases"), "Invalid databases", fmt.Sprintf("List 1 to %d databases.", maxUserDatabases))
 	}
 	if size := len(config.Password.ValueString()); !config.Password.IsNull() && !config.Password.IsUnknown() && (size < minUserPassword || size > maxUserPassword) {
-		resp.Diagnostics.AddAttributeError(path.Root("password"), "Invalid password", "password must be 8 to 128 characters.")
+		resp.Diagnostics.AddAttributeError(path.Root("password"), "Invalid password", fmt.Sprintf("password must be %d to %d characters.", minUserPassword, maxUserPassword))
 	}
 }
 
@@ -117,13 +118,13 @@ func (r *databaseUserResource) Create(ctx context.Context, req resource.CreateRe
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), user.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("database_id"), plan.DatabaseID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("username"), user.Username)...)
-	password, err := r.client.Decrypt(ctx, []string{user.Password})
+	password, err := r.client.Decrypt(ctx, user.Password)
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to read the user's password", err.Error())
 		return
 	}
 	applyDatabaseUser(&plan, user)
-	plan.Password = types.StringValue(password[0])
+	plan.Password = types.StringValue(password)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 

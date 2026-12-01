@@ -82,13 +82,9 @@ func (r *envVarResource) ValidateConfig(ctx context.Context, req resource.Valida
 	if config.Name.ValueString() == portEnv {
 		resp.Diagnostics.AddAttributeError(path.Root("name"), "PORT is managed by the service", "Set port on brimble_service instead.")
 	}
-	if environment := config.Environment.ValueString(); !config.Environment.IsNull() && environment != productionEnvironment && environment != previewEnvironment {
+	if environment := config.Environment.ValueString(); !config.Environment.IsNull() && !config.Environment.IsUnknown() && environment != productionEnvironment && environment != previewEnvironment {
 		resp.Diagnostics.AddAttributeError(path.Root("environment"), "Unknown environment", "environment must be production or preview.")
 	}
-}
-
-func coreEnvironment(environment string) string {
-	return strings.ToUpper(environment)
 }
 
 func (r *envVarResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -99,7 +95,7 @@ func (r *envVarResource) Create(ctx context.Context, req resource.CreateRequest,
 	}
 
 	projectID := plan.ProjectID.ValueString()
-	environment := coreEnvironment(plan.Environment.ValueString())
+	environment := strings.ToUpper(plan.Environment.ValueString())
 	if err := r.client.CreateEnv(ctx, projectID, environment, client.NamedValue{Name: plan.Name.ValueString(), Value: plan.Value.ValueString()}); err != nil {
 		resp.Diagnostics.AddError("Unable to create environment variable", err.Error())
 		return
@@ -120,7 +116,7 @@ func (r *envVarResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	envs, err := r.client.ListEnvs(ctx, state.ProjectID.ValueString(), coreEnvironment(state.Environment.ValueString()))
+	envs, err := r.client.ListEnvs(ctx, state.ProjectID.ValueString(), strings.ToUpper(state.Environment.ValueString()))
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -133,13 +129,13 @@ func (r *envVarResource) Read(ctx context.Context, req resource.ReadRequest, res
 		if env.ID != state.ID.ValueString() {
 			continue
 		}
-		value, err := r.client.Decrypt(ctx, []string{env.Value})
+		value, err := r.client.Decrypt(ctx, env.Value)
 		if err != nil {
 			resp.Diagnostics.AddError("Unable to read the variable's value", err.Error())
 			return
 		}
 		state.Name = types.StringValue(env.Name)
-		state.Value = types.StringValue(value[0])
+		state.Value = types.StringValue(value)
 		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 		return
 	}
@@ -176,13 +172,13 @@ func (r *envVarResource) Delete(ctx context.Context, req resource.DeleteRequest,
 }
 
 func (r *envVarResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	parts := strings.Split(req.ID, "/")
-	if len(parts) != 3 {
+	projectID, rest, foundProject := strings.Cut(req.ID, "/")
+	environment, name, foundName := strings.Cut(rest, "/")
+	if !foundProject || !foundName || strings.Contains(name, "/") {
 		resp.Diagnostics.AddError("Invalid import ID", "Use project_id/environment/name, such as 6b0d/production/DATABASE_URL.")
 		return
 	}
-	projectID, environment, name := parts[0], parts[1], parts[2]
-	env, err := r.findEnv(ctx, projectID, coreEnvironment(environment), name)
+	env, err := r.findEnv(ctx, projectID, strings.ToUpper(environment), name)
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to find the environment variable", err.Error())
 		return

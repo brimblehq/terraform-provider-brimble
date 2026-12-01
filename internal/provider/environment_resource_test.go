@@ -11,7 +11,7 @@ func TestEnvironmentLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(`
@@ -56,22 +56,17 @@ resource "brimble_environment" "staging" {
 
 func TestEnvironmentRemovedOutsideTerraformIsRecreated(t *testing.T) {
 	core := newFakeCore(t)
-	config := core.config(`
-resource "brimble_environment" "staging" {
-  name = "Staging"
-}`)
+	config := core.config(environmentConfig)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: config},
 			{
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					for id := range core.environments {
-						delete(core.environments, id)
-					}
+					clear(core.environments)
 				},
 				Config:             config,
 				PlanOnly:           true,
@@ -83,17 +78,14 @@ resource "brimble_environment" "staging" {
 
 func TestEnvironmentReportsCoreErrors(t *testing.T) {
 	core := newFakeCore(t)
-	config := core.config(`
-resource "brimble_environment" "staging" {
-  name = "Staging"
-}`)
+	config := core.config(environmentConfig)
 	renamed := core.config(`
 resource "brimble_environment" "staging" {
   name = "Staging 2"
 }`)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/environments") },
