@@ -57,6 +57,11 @@ func checkResourceRejectsMismatchedData(t *testing.T, r resource.Resource) {
 
 func TestResourcesRejectMismatchedData(t *testing.T) {
 	checkResourceRejectsMismatchedData(t, newEnvironmentResource())
+	checkResourceRejectsMismatchedData(t, newServiceResource())
+
+	validate := &resource.ValidateConfigResponse{}
+	newServiceResource().(resource.ResourceWithValidateConfig).ValidateConfig(context.Background(), resource.ValidateConfigRequest{Config: tfsdk.Config{Schema: unexpectedSchema, Raw: unexpectedValue}}, validate)
+	requireError(t, "validate", validate.Diagnostics)
 }
 
 func TestProviderRejectsMismatchedConfig(t *testing.T) {

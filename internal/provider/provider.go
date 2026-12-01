@@ -94,6 +94,7 @@ func configOrEnv(value types.String, env, fallback string) string {
 func (p *brimbleProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newEnvironmentResource,
+		newServiceResource,
 	}
 }
 
