@@ -46,6 +46,11 @@ type fakeBucket struct {
 	credentials []client.Credential
 }
 
+type fakeDomain struct {
+	id        string
+	projectID string
+}
+
 type fakeCore struct {
 	t                               *testing.T
 	server                          *httptest.Server
@@ -61,6 +66,9 @@ type fakeCore struct {
 	failSettingsAfterDatabaseCreate bool
 	ciphertexts                     map[string]string
 	buckets                         map[string]*fakeBucket
+	envs                            map[string][]client.Env
+	domains                         map[string]fakeDomain
+	skipDomainInResponse            bool
 	bucketsHaveObjects              bool
 	deploys                         int
 	failNext                        map[string]int
@@ -70,7 +78,7 @@ type fakeCore struct {
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
-	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}}
+	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
 	return core
@@ -328,6 +336,77 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		bucket.credentials = kept
 		reply(w, http.StatusOK, "ok", nil)
+	case "GET /v1/envs/:id/:id":
+		if _, ok := f.project(w, parts[2]); !ok {
+			return
+		}
+		listed := []client.Env{}
+		for _, env := range f.envs[parts[2]] {
+			if env.Environment == parts[3] || parts[3] == "PREVIEW" {
+				ciphertext := "U2FsdGVkX1" + env.ID
+				f.ciphertexts[ciphertext] = env.Value
+				listed = append(listed, client.Env{ID: env.ID, Name: env.Name, Value: ciphertext, Environment: env.Environment})
+			}
+		}
+		reply(w, http.StatusOK, "ok", client.EnvList{Envs: listed})
+	case "POST /v1/envs/:id/:id":
+		var body struct {
+			Environments []client.NamedValue `json:"environments"`
+		}
+		f.decode(r, &body)
+		for _, value := range body.Environments {
+			f.envs[parts[2]] = append(f.envs[parts[2]], client.Env{ID: f.id("env-var"), Name: value.Name, Value: value.Value, Environment: parts[3]})
+		}
+		reply(w, http.StatusCreated, "ok", body.Environments)
+	case "PATCH /v1/envs/:id/:id", "DELETE /v1/envs/:id/:id":
+		var body struct {
+			Environment client.NamedValue `json:"environment"`
+		}
+		if r.Method == http.MethodPatch {
+			f.decode(r, &body)
+		}
+		envs := f.envs[parts[2]]
+		for index, env := range envs {
+			if env.ID != parts[3] {
+				continue
+			}
+			if r.Method == http.MethodPatch {
+				envs[index].Value = body.Environment.Value
+			} else {
+				f.envs[parts[2]] = append(envs[:index], envs[index+1:]...)
+			}
+			reply(w, http.StatusOK, "ok", nil)
+			return
+		}
+		reply(w, http.StatusNotFound, "Environment variable not found", nil)
+	case "POST /v1/domains/:id":
+		var body client.CreateDomainRequest
+		f.decode(r, &body)
+		created := []client.CreatedDomain{}
+		for _, name := range []string{body.Name, "www." + body.Name} {
+			domain := fakeDomain{id: f.id("dom"), projectID: parts[2]}
+			f.domains[name] = domain
+			if name != body.Name || !f.skipDomainInResponse {
+				created = append(created, client.CreatedDomain{ID: domain.id, Name: strings.ToUpper(name)})
+			}
+		}
+		reply(w, http.StatusCreated, "ok", created)
+	case "GET /v1/domains/:id":
+		domain, ok := f.domains[parts[2]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Domain not found", nil)
+			return
+		}
+		reply(w, http.StatusOK, "ok", client.Domain{ID: domain.id, Project: &client.DomainProject{ID: domain.projectID}, Settings: client.DomainSettings{Records: []client.DNSRecord{{Type: "CNAME", Name: parts[2], Value: "gateway.brimble.app"}}}})
+	case "DELETE /v1/domains/:id/:id":
+		for name, domain := range f.domains {
+			if domain.id == parts[2] {
+				delete(f.domains, name)
+				reply(w, http.StatusOK, "ok", nil)
+				return
+			}
+		}
+		reply(w, http.StatusNotFound, "Domain not found", nil)
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
