@@ -241,6 +241,8 @@ type Bucket struct {
 	ID             string                 `json:"_id"`
 	Name           string                 `json:"name"`
 	BucketName     string                 `json:"bucket_name"`
+	ProjectID      string                 `json:"project"`
+	EnvironmentID  string                 `json:"project_environment"`
 	Region         string                 `json:"region"`
 	IsPublic       bool                   `json:"is_public"`
 	URL            string                 `json:"url"`

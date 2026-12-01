@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -415,11 +414,7 @@ func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) (boo
 	model.InternalURL = types.StringValue(project.InternalURL)
 	model.Status = types.StringValue(project.Status)
 
-	watchPaths := make([]attr.Value, 0, len(settings.WatchPaths))
-	for _, watchPath := range settings.WatchPaths {
-		watchPaths = append(watchPaths, types.StringValue(watchPath))
-	}
-	model.WatchPaths = types.ListValueMust(types.StringType, watchPaths)
+	model.WatchPaths = stringListValue(settings.WatchPaths)
 
 	if settings.Image != "" {
 		model.Image = types.StringValue(settings.Image)
