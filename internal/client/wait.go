@@ -8,9 +8,24 @@ import (
 
 var pollInterval = 5 * time.Second
 
-var deploySucceeded = map[string]bool{"ACTIVE": true, "NOMAD_READY": true, "INACTIVE": true}
+type deployOutcome int
 
-var deployFailed = map[string]bool{"FAILED": true, "NOMAD_FAILED": true, "CANCELLED": true, "DEGRADED": true, "PAYMENT DUE": true, "SUPERSEDED": true}
+const (
+	deployRunning deployOutcome = iota
+	deploySucceeded
+	deployFailed
+)
+
+func outcomeOf(status string) deployOutcome {
+	switch status {
+	case "ACTIVE", "NOMAD_READY", "INACTIVE":
+		return deploySucceeded
+	case "FAILED", "NOMAD_FAILED", "CANCELLED", "DEGRADED", "PAYMENT DUE", "SUPERSEDED":
+		return deployFailed
+	default:
+		return deployRunning
+	}
+}
 
 func (c *Client) WaitForDeploy(ctx context.Context, projectID, logID string) error {
 	return poll(ctx, func() (bool, error) {
@@ -22,10 +37,11 @@ func (c *Client) WaitForDeploy(ctx context.Context, projectID, logID string) err
 			if log.ID != logID {
 				continue
 			}
-			if deployFailed[log.Status] {
+			outcome := outcomeOf(log.Status)
+			if outcome == deployFailed {
 				return false, fmt.Errorf("deployment %s ended %s: %s", logID, log.Status, log.Message)
 			}
-			return deploySucceeded[log.Status], nil
+			return outcome == deploySucceeded, nil
 		}
 		return false, nil
 	})
@@ -38,7 +54,7 @@ func (c *Client) WaitForDatabase(ctx context.Context, id string) error {
 			return false, err
 		}
 		if project.ProvisionProgress == nil {
-			return deploySucceeded[project.Status], nil
+			return outcomeOf(project.Status) == deploySucceeded, nil
 		}
 		switch project.ProvisionProgress.Phase {
 		case "ready":

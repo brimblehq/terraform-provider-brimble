@@ -36,10 +36,6 @@ func New(baseURL, apiKey, teamID, version string) *Client {
 	}
 }
 
-func (c *Client) TeamID() string {
-	return c.teamID
-}
-
 type APIError struct {
 	Status  int
 	Message string

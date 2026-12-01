@@ -344,9 +344,6 @@ func TestRegionsReportsErrors(t *testing.T) {
 	if _, err := c.Regions(context.Background()); !IsNotFound(err) {
 		t.Fatalf("err = %v", err)
 	}
-	if c.TeamID() != "team-1" {
-		t.Fatalf("team = %s", c.TeamID())
-	}
 }
 
 func TestAccessReportsTheKey(t *testing.T) {
@@ -354,5 +351,120 @@ func TestAccessReportsTheKey(t *testing.T) {
 	access, err := c.Access(context.Background())
 	if err != nil || access.KeyID != "key-1" || access.TeamID != "team-1" {
 		t.Fatalf("access = %+v err = %v", access, err)
+	}
+}
+
+func TestTransportAndDecodeFailures(t *testing.T) {
+	ctx := context.Background()
+
+	if err := New("http://example.com", "key", "", "test").do(ctx, http.MethodPost, "/x", nil, make(chan int), nil); err == nil {
+		t.Fatal("expected an encode error")
+	}
+	if err := New("http://bad host", "key", "", "test").do(ctx, http.MethodGet, "/x", nil, nil, nil); err == nil {
+		t.Fatal("expected a build error")
+	}
+
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	if _, err := New(closedURL, "key", "", "test").GetProject(ctx, "p1"); err == nil {
+		t.Fatal("expected a transport error")
+	}
+
+	truncated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte(`{"message"`))
+	}))
+	defer truncated.Close()
+	if _, err := New(truncated.URL, "key", "", "test").GetProject(ctx, "p1"); err == nil {
+		t.Fatal("expected a read error")
+	}
+
+	c, _ := testServer(t, map[string]string{
+		"GET /v1/projects/notjson":  `not json`,
+		"GET /v1/projects/baddata":  `{"message":"ok","data":"a string"}`,
+		"GET /v1/projects/empty":    ``,
+		"GET /v1/projects/nulldata": `{"message":"ok","data":null}`,
+	})
+	if _, err := c.GetProject(ctx, "notjson"); err == nil {
+		t.Fatal("expected an envelope error")
+	}
+	if _, err := c.GetProject(ctx, "baddata"); err == nil {
+		t.Fatal("expected a data error")
+	}
+	if project, err := c.GetProject(ctx, "empty"); err != nil || project.ID != "" {
+		t.Fatalf("project = %+v err = %v", project, err)
+	}
+	if project, err := c.GetProject(ctx, "nulldata"); err != nil || project.ID != "" {
+		t.Fatalf("project = %+v err = %v", project, err)
+	}
+}
+
+func TestValidationErrorsFallBackToParam(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errors":[{"msg":"Invalid value","param":"name"}]}`))
+	}))
+	defer server.Close()
+
+	_, err := New(server.URL, "key", "", "test").GetProject(context.Background(), "p1")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Message != "name: Invalid value" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDecryptReportsRequestErrors(t *testing.T) {
+	c, _ := testServer(t, map[string]string{})
+	if _, err := c.Decrypt(context.Background(), []string{"U2FsdGVkX1a"}); !IsNotFound(err) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWaitForDatabaseKeepsPollingWhileProvisioning(t *testing.T) {
+	pollInterval = time.Millisecond
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		phase := "provisioning"
+		if calls > 1 {
+			phase = "ready"
+		}
+		_, _ = w.Write([]byte(`{"message":"ok","data":{"id":"db1","provisionProgress":{"phase":"` + phase + `"}}}`))
+	}))
+	defer server.Close()
+
+	if err := New(server.URL, "key", "", "test").WaitForDatabase(context.Background(), "db1"); err != nil || calls != 2 {
+		t.Fatalf("calls = %d err = %v", calls, err)
+	}
+}
+
+func TestWaitForDeployKeepsPollingWhileRunning(t *testing.T) {
+	pollInterval = time.Millisecond
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		status := "INPROGRESS"
+		if calls > 1 {
+			status = "ACTIVE"
+		}
+		_, _ = w.Write([]byte(`{"message":"ok","data":{"logs":[{"id":"l1","status":"` + status + `"}]}}`))
+	}))
+	defer server.Close()
+
+	if err := New(server.URL, "key", "", "test").WaitForDeploy(context.Background(), "p1", "l1"); err != nil || calls != 2 {
+		t.Fatalf("calls = %d err = %v", calls, err)
+	}
+}
+
+func TestPollStopsWhenTheContextEnds(t *testing.T) {
+	pollInterval = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	err := poll(ctx, func() (bool, error) {
+		cancel()
+		return false, nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
 	}
 }
