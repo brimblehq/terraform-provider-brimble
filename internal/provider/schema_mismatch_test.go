@@ -68,6 +68,8 @@ func TestResourcesRejectMismatchedData(t *testing.T) {
 	checkResourceRejectsMismatchedData(t, newAlertRuleResource())
 	checkResourceRejectsMismatchedData(t, newLogDrainResource())
 	checkResourceRejectsMismatchedData(t, newLogDrainSubscriptionResource())
+	checkResourceRejectsMismatchedData(t, newDatabaseUserResource())
+	checkResourceRejectsMismatchedData(t, newBucketLinkResource())
 
 	for _, r := range []resource.Resource{newDatabaseResource(), newServiceResource()} {
 		modify := &resource.ModifyPlanResponse{}
@@ -75,7 +77,7 @@ func TestResourcesRejectMismatchedData(t *testing.T) {
 		requireError(t, "modify plan", modify.Diagnostics)
 	}
 
-	for _, r := range []resource.Resource{newServiceResource(), newBucketCredentialResource(), newEnvVarResource(), newVolumeResource(), newAutoscalingGroupResource(), newAlertRuleResource(), newLogDrainResource()} {
+	for _, r := range []resource.Resource{newServiceResource(), newBucketCredentialResource(), newEnvVarResource(), newVolumeResource(), newAutoscalingGroupResource(), newAlertRuleResource(), newLogDrainResource(), newDatabaseUserResource()} {
 		validate := &resource.ValidateConfigResponse{}
 		r.(resource.ResourceWithValidateConfig).ValidateConfig(context.Background(), resource.ValidateConfigRequest{Config: tfsdk.Config{Schema: unexpectedSchema, Raw: unexpectedValue}}, validate)
 		requireError(t, "validate", validate.Diagnostics)
