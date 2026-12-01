@@ -2,7 +2,11 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
@@ -121,4 +125,74 @@ func (p *brimbleProvider) DataSources(_ context.Context) []func() datasource.Dat
 		newEnvironmentDataSource,
 		newServiceDataSource,
 	}
+}
+
+var objectIDPattern = regexp.MustCompile(`^[0-9a-f]{24}$`)
+
+func resolveProject(ctx context.Context, c *client.Client, ref string) (client.Project, error) {
+	environmentRef, name, scoped := strings.Cut(ref, "/")
+	if !scoped {
+		name = ref
+		if objectIDPattern.MatchString(ref) {
+			return c.GetProject(ctx, ref)
+		}
+	}
+	environments, err := c.ListEnvironments(ctx)
+	if err != nil {
+		return client.Project{}, err
+	}
+	var found client.Project
+	var where []string
+	for _, environment := range environments {
+		if scoped && environment.Name != environmentRef && environment.Slug != environmentRef {
+			continue
+		}
+		project, err := c.FindProject(ctx, name, environment.ID)
+		if client.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return client.Project{}, err
+		}
+		found = project
+		where = append(where, environment.Slug)
+	}
+	switch {
+	case len(where) == 0 && scoped:
+		return client.Project{}, fmt.Errorf("no service or database named %q in environment %q", name, environmentRef)
+	case len(where) == 0:
+		return client.Project{}, fmt.Errorf("no service or database named %q in this workspace", name)
+	case len(where) == 1:
+		return found, nil
+	default:
+		slices.Sort(where)
+		return client.Project{}, fmt.Errorf("%q exists in %s; import it as <environment>/%s", name, strings.Join(where, ", "), name)
+	}
+}
+
+func pickOne[T any](kind, ref string, items []T, id, name func(T) string) (T, error) {
+	var found T
+	matches := 0
+	for _, item := range items {
+		if id(item) == ref || name(item) == ref {
+			found = item
+			matches++
+		}
+	}
+	switch matches {
+	case 0:
+		return found, fmt.Errorf("no %s named %q", kind, ref)
+	case 1:
+		return found, nil
+	default:
+		return found, fmt.Errorf("%d %ss are named %q; import it by ID instead", matches, kind, ref)
+	}
+}
+
+func splitLast(ref string) (string, string, bool) {
+	index := strings.LastIndex(ref, "/")
+	if index <= 0 || index == len(ref)-1 {
+		return "", "", false
+	}
+	return ref[:index], ref[index+1:], true
 }

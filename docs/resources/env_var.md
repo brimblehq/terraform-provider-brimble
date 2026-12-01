@@ -44,5 +44,5 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-terraform import brimble_env_var.database_url 6650f1c2a9b3e40012345678/production/DATABASE_URL
+terraform import brimble_env_var.database_url web/production/DATABASE_URL
 ```

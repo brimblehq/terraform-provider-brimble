@@ -172,19 +172,24 @@ func (r *envVarResource) Delete(ctx context.Context, req resource.DeleteRequest,
 }
 
 func (r *envVarResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	projectID, rest, foundProject := strings.Cut(req.ID, "/")
-	environment, name, foundName := strings.Cut(rest, "/")
-	if !foundProject || !foundName || strings.Contains(name, "/") {
-		resp.Diagnostics.AddError("Invalid import ID", "Use project_id/environment/name, such as 6b0d/production/DATABASE_URL.")
+	rest, name, foundName := splitLast(req.ID)
+	serviceRef, environment, foundEnvironment := splitLast(rest)
+	if !foundName || !foundEnvironment {
+		resp.Diagnostics.AddError("Invalid import ID", "Use service/environment/name, such as web/production/DATABASE_URL.")
 		return
 	}
-	env, err := r.findEnv(ctx, projectID, strings.ToUpper(environment), name)
+	project, err := resolveProject(ctx, r.client, serviceRef)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the service", err.Error())
+		return
+	}
+	env, err := r.findEnv(ctx, project.ID, strings.ToUpper(environment), name)
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to find the environment variable", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), env.ID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), projectID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), project.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("environment"), environment)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), name)...)
 }

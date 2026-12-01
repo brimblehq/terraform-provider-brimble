@@ -279,11 +279,16 @@ func (r *databaseResource) Delete(ctx context.Context, req resource.DeleteReques
 }
 
 func (r *databaseResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	if err := r.client.ClaimProject(ctx, req.ID); err != nil {
+	project, err := resolveProject(ctx, r.client, req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the database", err.Error())
+		return
+	}
+	if err := r.client.ClaimProject(ctx, project.ID); err != nil {
 		resp.Diagnostics.AddError("Unable to hand the database to IaC", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), project.ID)...)
 }
 
 func (r *databaseResource) refresh(ctx context.Context, model *databaseModel) error {

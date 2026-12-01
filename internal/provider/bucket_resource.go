@@ -187,11 +187,21 @@ func (r *bucketResource) Delete(ctx context.Context, req resource.DeleteRequest,
 }
 
 func (r *bucketResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	if err := r.client.ClaimBucket(ctx, req.ID); err != nil {
+	buckets, err := r.client.ListBuckets(ctx, "")
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to list buckets", err.Error())
+		return
+	}
+	bucket, err := pickOne("bucket", req.ID, buckets, func(b client.Bucket) string { return b.ID }, func(b client.Bucket) string { return b.Name })
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the bucket", err.Error())
+		return
+	}
+	if err := r.client.ClaimBucket(ctx, bucket.ID); err != nil {
 		resp.Diagnostics.AddError("Unable to hand the bucket to IaC", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), bucket.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("force_destroy"), false)...)
 }
 

@@ -1,1 +1,1 @@
-terraform import brimble_env_var.database_url 6650f1c2a9b3e40012345678/production/DATABASE_URL
+terraform import brimble_env_var.database_url web/production/DATABASE_URL

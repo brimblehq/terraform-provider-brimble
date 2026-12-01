@@ -60,7 +60,7 @@ func (r *alertRuleResource) Metadata(_ context.Context, req resource.MetadataReq
 
 func (r *alertRuleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Notify the service owner's channels when a metric crosses a threshold. A service has at most 10 rules. Import ID: project_id/rule_id.",
+		Description: "Notify the service owner's channels when a metric crosses a threshold. A service has at most 10 rules. Import ID: service/rule name, such as web/High CPU.",
 		Attributes: map[string]schema.Attribute{
 			"id":         schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"project_id": schema.StringAttribute{Description: "ID of the service. Changing it replaces the rule.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
@@ -216,13 +216,28 @@ func (r *alertRuleResource) Delete(ctx context.Context, req resource.DeleteReque
 }
 
 func (r *alertRuleResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	projectID, ruleID, ok := strings.Cut(req.ID, "/")
-	if !ok || projectID == "" || ruleID == "" {
-		resp.Diagnostics.AddError("Invalid import ID", "Use project_id/rule_id.")
+	serviceRef, ruleRef, ok := splitLast(req.ID)
+	if !ok {
+		resp.Diagnostics.AddError("Invalid import ID", "Use service/rule name, such as web/High CPU.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), projectID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), ruleID)...)
+	project, err := resolveProject(ctx, r.client, serviceRef)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the service", err.Error())
+		return
+	}
+	rules, err := r.client.ListAlertRules(ctx, project.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to list alert rules", err.Error())
+		return
+	}
+	rule, err := pickOne("alert rule", ruleRef, rules, func(a client.AlertRule) string { return a.ID }, func(a client.AlertRule) string { return a.Name })
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the alert rule", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), project.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), rule.ID)...)
 }
 
 func alertRuleRequest(plan alertRuleModel) client.AlertRuleRequest {

@@ -133,7 +133,22 @@ func (r *environmentResource) Delete(ctx context.Context, req resource.DeleteReq
 }
 
 func (r *environmentResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	environments, err := r.client.ListEnvironments(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to list environments", err.Error())
+		return
+	}
+	environment, err := pickOne("environment", req.ID, environments, func(e client.Environment) string { return e.ID }, func(e client.Environment) string {
+		if e.Slug == req.ID {
+			return e.Slug
+		}
+		return e.Name
+	})
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the environment", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), environment.ID)...)
 }
 
 func environmentRequest(model environmentModel) client.EnvironmentRequest {

@@ -255,7 +255,17 @@ func (r *logDrainResource) Delete(ctx context.Context, req resource.DeleteReques
 }
 
 func (r *logDrainResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	items, err := r.client.ListDrains(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to list log drains", err.Error())
+		return
+	}
+	item, err := pickOne("log drain", req.ID, items, func(i client.LogDrain) string { return i.ID }, func(i client.LogDrain) string { return i.Name })
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the log drain", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), item.ID)...)
 }
 
 func stringMap(value types.Map) map[string]string {

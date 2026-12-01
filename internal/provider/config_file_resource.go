@@ -48,7 +48,7 @@ func (r *configFileResource) Metadata(_ context.Context, req resource.MetadataRe
 
 func (r *configFileResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "A file mounted into a service's containers. At most 20 per service; changes apply on the next deploy. Import ID: project_id/file_id.",
+		Description: "A file mounted into a service's containers. At most 20 per service; changes apply on the next deploy. Import ID: service/file name, such as web/nginx.conf.",
 		Attributes: map[string]schema.Attribute{
 			"id":         schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"project_id": schema.StringAttribute{Description: "ID of the service. Changing it replaces the file.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
@@ -180,13 +180,28 @@ func (r *configFileResource) Delete(ctx context.Context, req resource.DeleteRequ
 }
 
 func (r *configFileResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	projectID, fileID, ok := strings.Cut(req.ID, "/")
-	if !ok || projectID == "" || fileID == "" {
-		resp.Diagnostics.AddError("Invalid import ID", "Use project_id/file_id.")
+	serviceRef, fileRef, ok := splitLast(req.ID)
+	if !ok {
+		resp.Diagnostics.AddError("Invalid import ID", "Use service/file name, such as web/nginx.conf.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), projectID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), fileID)...)
+	project, err := resolveProject(ctx, r.client, serviceRef)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the service", err.Error())
+		return
+	}
+	files, err := r.client.ListConfigFiles(ctx, project.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to list config files", err.Error())
+		return
+	}
+	file, err := pickOne("config file", fileRef, files, func(f client.ConfigFile) string { return f.ID }, func(f client.ConfigFile) string { return f.Name })
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the config file", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), project.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), file.ID)...)
 }
 
 func applyConfigFile(model *configFileModel, file client.ConfigFile) {

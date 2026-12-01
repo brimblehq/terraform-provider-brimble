@@ -3,12 +3,12 @@
 page_title: "brimble_config_file Resource - brimble"
 subcategory: ""
 description: |-
-  A file mounted into a service's containers. At most 20 per service; changes apply on the next deploy. Import ID: project_id/file_id.
+  A file mounted into a service's containers. At most 20 per service; changes apply on the next deploy. Import ID: service/file name, such as web/nginx.conf.
 ---
 
 # brimble_config_file (Resource)
 
-A file mounted into a service's containers. At most 20 per service; changes apply on the next deploy. Import ID: project_id/file_id.
+A file mounted into a service's containers. At most 20 per service; changes apply on the next deploy. Import ID: service/file name, such as web/nginx.conf.
 
 ## Example Usage
 
@@ -47,5 +47,5 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-terraform import brimble_config_file.nginx 6650f1c2a9b3e40012345678/6650f1c2a9b3e40087654321
+terraform import brimble_config_file.nginx web/extra.conf
 ```

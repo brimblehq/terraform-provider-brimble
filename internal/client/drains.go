@@ -52,6 +52,7 @@ type DrainSubscription struct {
 
 type ProjectDrain struct {
 	ID           string            `json:"id"`
+	Name         string            `json:"name"`
 	Subscription DrainSubscription `json:"subscription"`
 }
 

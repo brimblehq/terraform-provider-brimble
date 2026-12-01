@@ -191,7 +191,17 @@ func (r *autoscalingGroupResource) Delete(ctx context.Context, req resource.Dele
 }
 
 func (r *autoscalingGroupResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	items, err := r.client.ListAutoscalingGroups(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to list autoscaling groups", err.Error())
+		return
+	}
+	item, err := pickOne("autoscaling group", req.ID, items, func(i client.AutoscalingGroup) string { return i.ID }, func(i client.AutoscalingGroup) string { return i.Name })
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the autoscaling group", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), item.ID)...)
 }
 
 func autoscalingRequest(plan autoscalingGroupModel) client.AutoscalingGroupRequest {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -49,7 +48,7 @@ func (r *databaseUserResource) Metadata(_ context.Context, req resource.Metadata
 func (r *databaseUserResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		Description: "An extra user on a PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse database. Import ID: database_id/user_id; the password can't be imported.",
+		Description: "An extra user on a PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse database. Import ID: database/username, such as app-db/reporting; the password can't be imported.",
 		Attributes: map[string]schema.Attribute{
 			"id":          schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"database_id": schema.StringAttribute{Description: "ID of the brimble_database. Changing it replaces the user.", Required: true, PlanModifiers: replace},
@@ -182,13 +181,28 @@ func (r *databaseUserResource) Delete(ctx context.Context, req resource.DeleteRe
 }
 
 func (r *databaseUserResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	databaseID, userID, ok := strings.Cut(req.ID, "/")
-	if !ok || databaseID == "" || userID == "" {
-		resp.Diagnostics.AddError("Invalid import ID", "Use database_id/user_id.")
+	databaseRef, userRef, ok := splitLast(req.ID)
+	if !ok {
+		resp.Diagnostics.AddError("Invalid import ID", "Use database/username, such as app-db/reporting.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("database_id"), databaseID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), userID)...)
+	database, err := resolveProject(ctx, r.client, databaseRef)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the database", err.Error())
+		return
+	}
+	users, err := r.client.ListDatabaseUsers(ctx, database.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to list database users", err.Error())
+		return
+	}
+	user, err := pickOne("database user", userRef, users, func(u client.DatabaseUser) string { return u.ID }, func(u client.DatabaseUser) string { return u.Username })
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the database user", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("database_id"), database.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), user.ID)...)
 }
 
 func applyDatabaseUser(model *databaseUserModel, user client.DatabaseUser) {

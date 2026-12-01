@@ -50,3 +50,9 @@ func (c *Client) UpdateConfigFile(ctx context.Context, projectID, fileID string,
 func (c *Client) DeleteConfigFile(ctx context.Context, projectID, fileID string) error {
 	return c.do(ctx, http.MethodDelete, configFilePath(projectID, fileID), nil, nil, nil)
 }
+
+func (c *Client) ListConfigFiles(ctx context.Context, projectID string) ([]ConfigFile, error) {
+	var files []ConfigFile
+	err := c.do(ctx, http.MethodGet, configFilesPath(projectID), nil, nil, &files)
+	return files, err
+}

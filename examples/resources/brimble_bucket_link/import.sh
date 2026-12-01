@@ -1,1 +1,1 @@
-terraform import brimble_bucket_link.worker 6650f1c2a9b3e40012345678/6650f1c2a9b3e40087654321
+terraform import brimble_bucket_link.worker uploads/worker

@@ -633,6 +633,60 @@ func TestListEndpoints(t *testing.T) {
 	}
 }
 
+func TestImportLookups(t *testing.T) {
+	c, recorded := testServer(t, map[string]string{
+		"GET /v1/projects/api":                `{"message":"ok","data":{"id":"p1","name":"api"}}`,
+		"GET /v1/projects/p1/alert-rules":     `{"message":"ok","data":[{"_id":"r1","name":"High CPU"}]}`,
+		"GET /v1/projects/p1/config-files":    `{"message":"ok","data":[{"id":"f1","name":"nginx.conf","mountPath":"/etc/nginx/nginx.conf"}]}`,
+		"GET /v1/projects/database/db1/users": `{"message":"ok","data":{"data":[{"id":"u1","username":"reporting"}],"totalPages":1}}`,
+	})
+	ctx := context.Background()
+
+	project, err := c.FindProject(ctx, "api", "env1")
+	if err != nil || project.ID != "p1" {
+		t.Fatalf("project = %+v, %v", project, err)
+	}
+	rules, err := c.ListAlertRules(ctx, "p1")
+	if err != nil || rules[0].Name != "High CPU" {
+		t.Fatalf("rules = %+v, %v", rules, err)
+	}
+	files, err := c.ListConfigFiles(ctx, "p1")
+	if err != nil || files[0].Name != "nginx.conf" {
+		t.Fatalf("files = %+v, %v", files, err)
+	}
+	users, err := c.ListDatabaseUsers(ctx, "db1")
+	if err != nil || users[0].Username != "reporting" {
+		t.Fatalf("users = %+v, %v", users, err)
+	}
+	if query := sent(t, recorded, "GET /v1/projects/api").Query; query != "environmentId=env1" {
+		t.Fatalf("project query = %s", query)
+	}
+	if query := sent(t, recorded, "GET /v1/projects/database/db1/users").Query; query != "limit=100&page=1" {
+		t.Fatalf("users query = %s", query)
+	}
+}
+
+func TestListDatabaseUsersReadsEveryPage(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`{"message":"ok","data":{"data":[{"id":"u` + r.URL.Query().Get("page") + `"}],"totalPages":2}}`))
+	}))
+	t.Cleanup(server.Close)
+
+	users, err := New(server.URL, "key", "", "test").ListDatabaseUsers(context.Background(), "db1")
+	if err != nil || len(users) != 2 || calls != 2 {
+		t.Fatalf("users = %+v, calls = %d, err = %v", users, calls, err)
+	}
+}
+
+func TestListDatabaseUsersReportsErrors(t *testing.T) {
+	c, _ := testServer(t, map[string]string{})
+	if _, err := c.ListDatabaseUsers(context.Background(), "db1"); !IsNotFound(err) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestListQueryWithoutATeam(t *testing.T) {
 	c, recorded := testServer(t, map[string]string{"GET /v1/volumes": `{"message":"ok","data":{"data":[]}}`})
 	personal := New(c.baseURL, "key-1", "", "test")

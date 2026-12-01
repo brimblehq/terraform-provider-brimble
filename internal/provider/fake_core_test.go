@@ -235,8 +235,9 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			f.reply(w, status, "Project unavailable", nil)
 			return
 		}
-		project, ok := f.project(w, parts[2])
+		project, ok := f.findProject(parts[2], r.URL.Query().Get("environmentId"))
 		if !ok {
+			f.reply(w, http.StatusNotFound, "Project not found", nil)
 			return
 		}
 		f.reply(w, http.StatusOK, "ok", f.projectView(project))
@@ -657,7 +658,7 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		drains := []client.ProjectDrain{}
 		for _, id := range f.drainOrder {
 			if _, ok := f.drains[id]; ok {
-				drains = append(drains, client.ProjectDrain{ID: id, Subscription: client.DrainSubscription{Enabled: f.subscriptions[parts[2]+"/"+id]}})
+				drains = append(drains, client.ProjectDrain{ID: id, Name: f.drains[id].Name, Subscription: client.DrainSubscription{Enabled: f.subscriptions[parts[2]+"/"+id]}})
 			}
 		}
 		f.reply(w, http.StatusOK, "ok", drains)
@@ -679,8 +680,8 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		var body client.CreateDatabaseUserRequest
 		f.decode(r, &body)
-		for _, user := range f.databaseUsers {
-			if user.Username == body.Username {
+		for key, user := range f.databaseUsers {
+			if strings.HasPrefix(key, parts[3]+"/") && user.Username == body.Username {
 				f.reply(w, http.StatusBadRequest, "A user named "+body.Username+" already exists on this database", nil)
 				return
 			}
@@ -690,20 +691,20 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		if password == "" {
 			password = "generated-" + user.ID
 		}
-		f.databaseUsers[user.ID] = user
+		f.databaseUsers[parts[3]+"/"+user.ID] = user
 		created := *user
 		created.Password = "U2FsdGVkX1" + user.ID
 		f.ciphertexts[created.Password] = password
 		f.reply(w, http.StatusOK, "ok", created)
 	case "GET /v1/projects/database/:id/users/:id":
-		user, ok := f.databaseUsers[parts[5]]
+		user, ok := f.databaseUsers[parts[3]+"/"+parts[5]]
 		if !ok {
 			f.reply(w, http.StatusNotFound, "Database user not found", nil)
 			return
 		}
 		f.reply(w, http.StatusOK, "ok", user)
 	case "PATCH /v1/projects/database/:id/users/:id":
-		user, ok := f.databaseUsers[parts[5]]
+		user, ok := f.databaseUsers[parts[3]+"/"+parts[5]]
 		if !ok {
 			f.reply(w, http.StatusNotFound, "Database user not found", nil)
 			return
@@ -714,11 +715,11 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		user.Databases = body.Databases
 		f.reply(w, http.StatusOK, "ok", user)
 	case "DELETE /v1/projects/database/:id/users/:id":
-		if _, ok := f.databaseUsers[parts[5]]; !ok {
+		if _, ok := f.databaseUsers[parts[3]+"/"+parts[5]]; !ok {
 			f.reply(w, http.StatusNotFound, "Database user not found", nil)
 			return
 		}
-		delete(f.databaseUsers, parts[5])
+		delete(f.databaseUsers, parts[3]+"/"+parts[5])
 		f.reply(w, http.StatusOK, "ok", nil)
 	case "POST /v1/storage/buckets/:id/link-projects":
 		bucket, ok := f.bucket(w, parts[3])
@@ -820,10 +821,10 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		if body.Visibility == "public" {
 			file.Visibility = "public"
 		}
-		f.configFiles[file.ID] = file
+		f.configFiles[parts[2]+"/"+file.ID] = file
 		f.reply(w, http.StatusCreated, "ok", maskedFile(*file))
 	case "GET /v1/projects/:id/config-files/:id":
-		file, ok := f.configFiles[parts[4]]
+		file, ok := f.configFiles[parts[2]+"/"+parts[4]]
 		if !ok {
 			f.reply(w, http.StatusNotFound, "Config file not found", nil)
 			return
@@ -834,7 +835,7 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		f.reply(w, http.StatusOK, "ok", maskedFile(*file))
 	case "PATCH /v1/projects/:id/config-files/:id":
-		file, ok := f.configFiles[parts[4]]
+		file, ok := f.configFiles[parts[2]+"/"+parts[4]]
 		if !ok {
 			f.reply(w, http.StatusNotFound, "Config file not found", nil)
 			return
@@ -851,11 +852,11 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		f.reply(w, http.StatusOK, "ok", maskedFile(*file))
 	case "DELETE /v1/projects/:id/config-files/:id":
-		if _, ok := f.configFiles[parts[4]]; !ok {
+		if _, ok := f.configFiles[parts[2]+"/"+parts[4]]; !ok {
 			f.reply(w, http.StatusNotFound, "Config file not found", nil)
 			return
 		}
-		delete(f.configFiles, parts[4])
+		delete(f.configFiles, parts[2]+"/"+parts[4])
 		f.reply(w, http.StatusOK, "ok", nil)
 	case "PUT /v1/projects/maintenance/:id", "PUT /v1/projects/password-protect/:id", "PUT /v1/projects/preview-deployments/:id", "PUT /v1/projects/cross-environment-access/:id", "PUT /v1/projects/preview-branch-filter/:id":
 		project, ok := f.project(w, parts[3])
@@ -891,6 +892,45 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			project.crossEnv = body.Enabled
 		}
 		f.reply(w, http.StatusOK, "ok", nil)
+	case "GET /v1/volumes":
+		volumes := []client.Volume{}
+		for _, volume := range f.volumes {
+			volumes = append(volumes, *volume)
+		}
+		f.reply(w, http.StatusOK, "ok", fakePage[client.Volume]{Data: volumes})
+	case "GET /v1/drains":
+		drains := []client.LogDrain{}
+		for _, drain := range f.drains {
+			drains = append(drains, *drain)
+		}
+		f.reply(w, http.StatusOK, "ok", drains)
+	case "GET /v1/autoscaling":
+		groups := []client.AutoscalingGroup{}
+		for _, group := range f.groups {
+			groups = append(groups, *group)
+		}
+		f.reply(w, http.StatusOK, "ok", groups)
+	case "GET /v1/storage/buckets":
+		buckets := []client.Bucket{}
+		for _, bucket := range f.buckets {
+			buckets = append(buckets, bucket.bucket)
+		}
+		f.reply(w, http.StatusOK, "ok", fakePage[client.Bucket]{Data: buckets})
+	case "GET /v1/projects/:id/alert-rules":
+		f.reply(w, http.StatusOK, "ok", childrenOf(f.alertRules, parts[2]))
+	case "GET /v1/projects/:id/config-files":
+		f.reply(w, http.StatusOK, "ok", childrenOf(f.configFiles, parts[2]))
+	case "GET /v1/projects/database/:id/users":
+		page, err := strconv.Atoi(r.URL.Query().Get("page"))
+		if err != nil {
+			f.t.Errorf("database users page: %v", err)
+		}
+		users := childrenOf(f.databaseUsers, parts[3])
+		reply := fakePage[client.DatabaseUser]{TotalPages: len(users)}
+		if page <= len(users) {
+			reply.Data = users[page-1 : page]
+		}
+		f.reply(w, http.StatusOK, "ok", reply)
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -936,6 +976,21 @@ func (f *fakeCore) decode(r *http.Request, targets ...any) {
 	}
 }
 
+type fakePage[T any] struct {
+	Data       []T `json:"data"`
+	TotalPages int `json:"totalPages"`
+}
+
+func childrenOf[T any](items map[string]*T, parent string) []T {
+	children := []T{}
+	for key, item := range items {
+		if strings.HasPrefix(key, parent+"/") {
+			children = append(children, *item)
+		}
+	}
+	return children
+}
+
 type fakeEnvelope struct {
 	Message string `json:"message"`
 	Data    any    `json:"data"`
@@ -958,6 +1013,16 @@ func (f *fakeCore) databaseFor(w http.ResponseWriter, r *http.Request) (*fakePro
 	}
 	f.decode(r, &ref)
 	return f.project(w, ref.ProjectID)
+}
+
+func (f *fakeCore) findProject(nameOrID, environmentID string) (*fakeProject, bool) {
+	for id, project := range f.projects {
+		matches := id == nameOrID || project.settings.Name == nameOrID
+		if matches && (environmentID == "" || project.environmentID == environmentID) {
+			return project, true
+		}
+	}
+	return nil, false
 }
 
 func (f *fakeCore) project(w http.ResponseWriter, id string) (*fakeProject, bool) {

@@ -153,7 +153,17 @@ func (r *volumeResource) Delete(ctx context.Context, req resource.DeleteRequest,
 }
 
 func (r *volumeResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	items, err := r.client.ListVolumes(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to list volumes", err.Error())
+		return
+	}
+	item, err := pickOne("volume", req.ID, items, func(i client.Volume) string { return i.ID }, func(i client.Volume) string { return i.Name })
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the volume", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), item.ID)...)
 }
 
 func applyVolume(model *volumeModel, volume client.Volume) {

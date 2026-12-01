@@ -1,1 +1,4 @@
-terraform import brimble_service.web 6650f1c2a9b3e40012345678
+terraform import brimble_service.web web
+
+# When services in different environments share a name
+terraform import brimble_service.web staging/web
