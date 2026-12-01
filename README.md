@@ -30,7 +30,7 @@ The API key needs the `iac.manage` scope, plus the scopes for what you manage: `
 | Resource | Notes |
 | --- | --- |
 | `brimble_environment` | |
-| `brimble_service` | From `image` or `repository`. Changes deploy only when they need a new deployment; set `deploy_on_change = false` to save without deploying. Attach a `volume`, or let Brimble create a `persistent_disk` (grows, never shrinks); volume changes always deploy. To swap volumes, remove the block and apply first. |
+| `brimble_service` | From `image` or `repository`. Changes deploy only when they need a new deployment; set `deploy_on_change = false` to save without deploying. Attach a `volume`, or let Brimble create a `persistent_disk` (grows, never shrinks); volume changes always deploy. To swap volumes, remove the block and apply first. Also sets `maintenance`, `preview_deployments`, `preview_branch_pattern`, `cross_environment_access` and `password` (write-only; remove it to turn protection off). Maintenance and password protection need a paid plan, also to turn off. |
 | `brimble_volume` | Every attribute replaces the volume. It can't be deleted while a service uses it. |
 | `brimble_autoscaling_group` | Shared by services through `autoscaling_group_id`. Changing a group redeploys every service using it; it can't be deleted while one does. |
 | `brimble_alert_rule` | At most 10 per service. `channel_ids` only with `channel_mode = "specific_channels"`. Import ID: `project_id/rule_id`. Turn a service's notifications off with `brimble_service.alerting_enabled`. |

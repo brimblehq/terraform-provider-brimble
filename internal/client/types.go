@@ -65,20 +65,26 @@ type ProvisionProgress struct {
 }
 
 type Project struct {
-	ID                string             `json:"id"`
-	Name              string             `json:"name"`
-	Status            string             `json:"status"`
-	ServiceType       string             `json:"serviceType"`
-	EnvironmentID     string             `json:"projectEnvironmentId"`
-	Domain            string             `json:"domain"`
-	InternalURL       string             `json:"internalUrl"`
-	ConnectionURI     string             `json:"connectionUri"`
-	TLSEnabled        bool               `json:"tlsEnabled"`
-	PgBouncerEnabled  bool               `json:"pgbouncerEnabled"`
-	ProvisionProgress *ProvisionProgress `json:"provisionProgress"`
-	Volume            *Volume            `json:"volume"`
-	VolumeMount       string             `json:"volumeMount"`
-	Framework         string             `json:"framework"`
+	ID                         string             `json:"id"`
+	Name                       string             `json:"name"`
+	Status                     string             `json:"status"`
+	ServiceType                string             `json:"serviceType"`
+	EnvironmentID              string             `json:"projectEnvironmentId"`
+	Domain                     string             `json:"domain"`
+	InternalURL                string             `json:"internalUrl"`
+	ConnectionURI              string             `json:"connectionUri"`
+	TLSEnabled                 bool               `json:"tlsEnabled"`
+	PgBouncerEnabled           bool               `json:"pgbouncerEnabled"`
+	ProvisionProgress          *ProvisionProgress `json:"provisionProgress"`
+	Volume                     *Volume            `json:"volume"`
+	VolumeMount                string             `json:"volumeMount"`
+	Framework                  string             `json:"framework"`
+	Maintenance                bool               `json:"maintenance"`
+	PreviewDeploymentsEnabled  bool               `json:"previewDeploymentsEnabled"`
+	PreviewBranchFilterEnabled bool               `json:"previewBranchFilterEnabled"`
+	PreviewBranchPattern       string             `json:"previewBranchPattern"`
+	CrossEnvironmentAccess     bool               `json:"crossEnvironmentAccess"`
+	PasswordEnabled            bool               `json:"passwordEnabled"`
 }
 
 type IacOwnership struct {

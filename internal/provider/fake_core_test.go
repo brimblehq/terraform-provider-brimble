@@ -36,6 +36,11 @@ type fakeProject struct {
 	volumeID      string
 	volumeMount   string
 	framework     string
+	maintenance   bool
+	previews      bool
+	branchFilter  string
+	crossEnv      bool
+	password      string
 }
 
 type fakeConfigFile struct {
@@ -105,6 +110,7 @@ type fakeCore struct {
 	projectStatusAfterNetworkRead   int
 	sawNetworkingRead               bool
 	sawSettingsRead                 bool
+	freePlan                        bool
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
@@ -849,6 +855,50 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(f.configFiles, parts[4])
 		reply(w, http.StatusOK, "ok", map[string]bool{"success": true})
+	case "PUT /v1/projects/maintenance/:id", "PUT /v1/projects/password-protect/:id":
+		project, ok := f.project(w, parts[3])
+		if !ok {
+			return
+		}
+		if f.freePlan {
+			reply(w, http.StatusPaymentRequired, "This feature is not available for your subscription. Please upgrade your plan.", nil)
+			return
+		}
+		var body struct {
+			Maintenance     bool   `json:"maintenance"`
+			PasswordEnabled bool   `json:"passwordEnabled"`
+			Password        string `json:"password"`
+		}
+		f.decode(r, &body)
+		if parts[2] == "maintenance" {
+			project.maintenance = body.Maintenance
+		} else {
+			project.password = body.Password
+		}
+		reply(w, http.StatusOK, "ok", map[string]string{"id": parts[3]})
+	case "PUT /v1/projects/preview-deployments/:id", "PUT /v1/projects/cross-environment-access/:id", "PUT /v1/projects/preview-branch-filter/:id":
+		project, ok := f.project(w, parts[3])
+		if !ok {
+			return
+		}
+		var body struct {
+			Enabled bool   `json:"enabled"`
+			Pattern string `json:"pattern"`
+		}
+		f.decode(r, &body)
+		switch parts[2] {
+		case "preview-deployments":
+			project.previews = body.Enabled
+		case "cross-environment-access":
+			if project.settings.ServiceType == "static" {
+				reply(w, http.StatusBadRequest, "Static sites have no internal URL to open up", nil)
+				return
+			}
+			project.crossEnv = body.Enabled
+		default:
+			project.branchFilter = body.Pattern
+		}
+		reply(w, http.StatusOK, "ok", map[string]string{"id": parts[3]})
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -868,6 +918,7 @@ var routeWords = map[string]bool{
 	"volumes": true, "volume": true, "detach": true, "autoscaling": true, "alert-rules": true, "alerting": true,
 	"drains": true, "subscription": true, "users": true, "link-projects": true, "unlink-projects": true, "linked-projects": true,
 	"networking": true, "ratelimits": true, "config-files": true,
+	"maintenance": true, "preview-deployments": true, "preview-branch-filter": true, "cross-environment-access": true, "password-protect": true,
 }
 
 func routePattern(path string) string {
@@ -1182,15 +1233,21 @@ func valueOf(value *string) string {
 
 func (f *fakeCore) projectView(project *fakeProject) client.Project {
 	view := client.Project{
-		ID:            project.settings.ID,
-		Name:          project.settings.Name,
-		Status:        project.status,
-		ServiceType:   project.settings.ServiceType,
-		EnvironmentID: project.environmentID,
-		Domain:        "https://" + project.settings.Name + ".brimble.app",
-		InternalURL:   project.settings.Name + ".internal:8000",
-		VolumeMount:   project.volumeMount,
-		Framework:     project.framework,
+		ID:                         project.settings.ID,
+		Name:                       project.settings.Name,
+		Status:                     project.status,
+		ServiceType:                project.settings.ServiceType,
+		EnvironmentID:              project.environmentID,
+		Domain:                     "https://" + project.settings.Name + ".brimble.app",
+		InternalURL:                project.settings.Name + ".internal:8000",
+		VolumeMount:                project.volumeMount,
+		Framework:                  project.framework,
+		Maintenance:                project.maintenance,
+		PreviewDeploymentsEnabled:  project.previews,
+		PreviewBranchFilterEnabled: project.branchFilter != "",
+		PreviewBranchPattern:       project.branchFilter,
+		CrossEnvironmentAccess:     project.crossEnv,
+		PasswordEnabled:            project.password != "",
 	}
 	if volume, ok := f.volumes[project.volumeID]; ok {
 		view.Volume = volume

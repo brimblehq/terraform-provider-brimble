@@ -547,6 +547,36 @@ func TestNetworkingRateLimitAndConfigFileEndpoints(t *testing.T) {
 	}
 }
 
+func TestSwitchEndpoints(t *testing.T) {
+	ok := `{"message":"ok","data":{"id":"p1"}}`
+	c, recorded := testServer(t, map[string]string{
+		"PUT /v1/projects/maintenance/p1":              ok,
+		"PUT /v1/projects/preview-deployments/p1":      ok,
+		"PUT /v1/projects/cross-environment-access/p1": ok,
+		"PUT /v1/projects/preview-branch-filter/p1":    ok,
+		"PUT /v1/projects/password-protect/p1":         ok,
+	})
+	ctx := context.Background()
+
+	for _, err := range []error{
+		c.SetMaintenance(ctx, "p1", true),
+		c.SetPreviewDeployments(ctx, "p1", false),
+		c.SetCrossEnvironmentAccess(ctx, "p1", true),
+		c.SetPreviewBranchFilter(ctx, "p1", ""),
+		c.SetPasswordProtection(ctx, "p1", "secret1"),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	bodies := []string{`{"maintenance":true}`, `{"enabled":false}`, `{"enabled":true}`, `{"enabled":false}`, `{"passwordEnabled":true,"password":"secret1"}`}
+	for index, body := range bodies {
+		if (*recorded)[index].Body != body {
+			t.Fatalf("request %d body = %s", index, (*recorded)[index].Body)
+		}
+	}
+}
+
 func TestRegionsReportsErrors(t *testing.T) {
 	c, _ := testServer(t, map[string]string{})
 	if _, err := c.Regions(context.Background()); !IsNotFound(err) {
