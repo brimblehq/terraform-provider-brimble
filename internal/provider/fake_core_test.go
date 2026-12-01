@@ -25,31 +25,44 @@ type fakeEnvironment struct {
 
 type fakeProject struct {
 	environmentID string
+	database      *fakeDatabase
 	settings      client.ProjectSettings
 	status        string
 	claimed       bool
 	logs          []client.DeployLog
 }
 
+type fakeDatabase struct {
+	tls          bool
+	pgbouncer    bool
+	phase        string
+	environments []client.NamedValue
+	password     string
+}
+
 type fakeCore struct {
-	t                  *testing.T
-	server             *httptest.Server
-	mu                 sync.Mutex
-	nextID             int
-	denyAccess         bool
-	downgradeToStatic  bool
-	deployStatus       string
-	skipDeployLog      bool
-	failReadAfterPatch bool
-	deploys            int
-	failNext           map[string]int
-	environments       map[string]*fakeEnvironment
-	projects           map[string]*fakeProject
+	t                               *testing.T
+	server                          *httptest.Server
+	mu                              sync.Mutex
+	nextID                          int
+	denyAccess                      bool
+	downgradeToStatic               bool
+	deployStatus                    string
+	skipDeployLog                   bool
+	failReadAfterPatch              bool
+	databasePhase                   string
+	failReadAfterDatabaseUpdate     bool
+	failSettingsAfterDatabaseCreate bool
+	ciphertexts                     map[string]string
+	deploys                         int
+	failNext                        map[string]int
+	environments                    map[string]*fakeEnvironment
+	projects                        map[string]*fakeProject
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
-	core := &fakeCore{t: t, deployStatus: "ACTIVE", failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}}
+	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
 	return core
@@ -147,7 +160,7 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		reply(w, http.StatusOK, "ok", client.Project{ID: project.settings.ID, Name: project.settings.Name, Status: project.status, ServiceType: project.settings.ServiceType, EnvironmentID: project.environmentID, Domain: "https://" + project.settings.Name + ".brimble.app", InternalURL: project.settings.Name + ".internal:8000"})
+		reply(w, http.StatusOK, "ok", f.projectView(project))
 	case "GET /v1/projects/:id/settings":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -184,6 +197,53 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(f.projects, parts[2])
 		reply(w, http.StatusOK, "ok", nil)
+	case "GET /v1/projects/available-databases":
+		reply(w, http.StatusOK, "ok", []client.DatabaseImage{
+			{ID: "img-pg", Name: "postgresql", Version: "17", Envs: []client.DatabaseEnvDefinition{{Value: "POSTGRES_USER", Type: "username"}, {Value: "POSTGRES_PASSWORD", Type: "password"}, {Value: "POSTGRES_DB", Type: "database"}}},
+			{ID: "img-neo", Name: "neo4j", Version: "5", Protocol: "neo4j", Envs: []client.DatabaseEnvDefinition{{Value: "NEO4J_AUTH", Type: "auth"}, {Value: "NEO4J_ACCEPT_LICENSE_AGREEMENT", Type: "license"}}},
+			{ID: "img-kafka", Name: "kafka", Version: "3", Envs: []client.DatabaseEnvDefinition{{Value: "KAFKA_NODE_ID"}, {Value: "CLUSTER_ID"}, {Value: "KAFKA_SASL_AUTH", Type: "auth"}, {Value: "EXTRA"}}},
+		})
+	case "POST /v1/projects/database":
+		f.createDatabase(w, r)
+	case "PUT /v1/projects/database/:id":
+		project, ok := f.project(w, parts[3])
+		if !ok {
+			return
+		}
+		var update client.UpdateDatabaseRequest
+		f.decode(r, &update)
+		if f.failReadAfterDatabaseUpdate {
+			f.failReadAfterDatabaseUpdate = false
+			f.failNext["GET /v1/projects/:id"]++
+		}
+		project.settings.Name = update.Name
+		project.settings.Configurations.CPU = update.Configurations.CPU
+		project.settings.Configurations.Memory = update.Configurations.Memory
+		project.settings.Configurations.Storage = update.Configurations.DiskSize
+		project.settings.StartCommand = valueOf(update.StartCommand)
+		project.database.password = valueOf(update.Password)
+		reply(w, http.StatusOK, "ok", nil)
+	case "POST /v1/projects/database/tls", "POST /v1/projects/database/pgbouncer":
+		var ref struct {
+			ProjectID string `json:"projectId"`
+		}
+		f.decode(r, &ref)
+		project, ok := f.project(w, ref.ProjectID)
+		if !ok {
+			return
+		}
+		project.database.tls = project.database.tls || strings.HasSuffix(r.URL.Path, "/tls")
+		project.database.pgbouncer = project.database.pgbouncer || strings.HasSuffix(r.URL.Path, "/pgbouncer")
+		reply(w, http.StatusOK, "ok", nil)
+	case "POST /v1/decrypt":
+		var body struct {
+			Environments []client.NamedValue `json:"environments"`
+		}
+		f.decode(r, &body)
+		for index, value := range body.Environments {
+			body.Environments[index].Value = f.ciphertexts[value.Value]
+		}
+		reply(w, http.StatusOK, "ok", body.Environments)
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -196,10 +256,15 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+var literalSegments = map[string]bool{"iac": true, "database": true, "available-databases": true, "tls": true, "pgbouncer": true}
+
 func routePattern(path string) string {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) >= 3 && parts[1] != "iac" {
-		parts[2] = ":id"
+	for index := 2; index < len(parts) && index < 4; index++ {
+		if !literalSegments[parts[index]] && !literalSegments[parts[1]] {
+			parts[index] = ":id"
+			break
+		}
 	}
 	return "/" + strings.Join(parts, "/")
 }
@@ -351,4 +416,49 @@ func valueOf(value *string) string {
 		return ""
 	}
 	return *value
+}
+
+func (f *fakeCore) projectView(project *fakeProject) client.Project {
+	view := client.Project{
+		ID:            project.settings.ID,
+		Name:          project.settings.Name,
+		Status:        project.status,
+		ServiceType:   project.settings.ServiceType,
+		EnvironmentID: project.environmentID,
+		Domain:        "https://" + project.settings.Name + ".brimble.app",
+		InternalURL:   project.settings.Name + ".internal:8000",
+	}
+	if project.database == nil {
+		return view
+	}
+	view.TLSEnabled = project.database.tls
+	view.PgBouncerEnabled = project.database.pgbouncer
+	view.ProvisionProgress = &client.ProvisionProgress{Phase: project.database.phase, Message: "no capacity"}
+	if project.database.phase == "ready" {
+		ciphertext := "U2FsdGVkX1" + project.settings.ID
+		f.ciphertexts[ciphertext] = "postgres://user:pass@" + project.settings.Name + ":5432/app"
+		view.ConnectionURI = ciphertext
+	}
+	return view
+}
+
+func (f *fakeCore) createDatabase(w http.ResponseWriter, r *http.Request) {
+	var body client.CreateDatabaseRequest
+	f.decode(r, &body)
+	if f.failSettingsAfterDatabaseCreate {
+		f.failSettingsAfterDatabaseCreate = false
+		f.failNext["GET /v1/projects/:id/settings"]++
+	}
+	settings := client.ProjectSettings{ID: f.id("db"), Name: body.Name, ServiceType: "database", Configurations: body.Configurations, StartCommand: valueOf(body.StartCommand)}
+	status := "ACTIVE"
+	if f.databasePhase != "ready" {
+		status = "FAILED"
+	}
+	f.projects[settings.ID] = &fakeProject{
+		environmentID: body.EnvironmentID,
+		settings:      settings,
+		status:        status,
+		database:      &fakeDatabase{tls: body.TLSEnabled, pgbouncer: body.PgBouncerEnabled, phase: f.databasePhase, environments: body.Environments},
+	}
+	reply(w, http.StatusCreated, "ok", client.CreatedDatabase{ID: settings.ID, Name: body.Name})
 }
