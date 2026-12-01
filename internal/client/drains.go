@@ -90,3 +90,9 @@ func (c *Client) ProjectDrains(ctx context.Context, projectID string) ([]Project
 func (c *Client) SetDrainSubscription(ctx context.Context, projectID, drainID string, enabled bool) error {
 	return c.do(ctx, http.MethodPatch, projectPath(projectID)+"/drains/"+url.PathEscape(drainID)+"/subscription", nil, DrainSubscription{Enabled: enabled}, nil)
 }
+
+func (c *Client) ListDrains(ctx context.Context) ([]LogDrain, error) {
+	var drains []LogDrain
+	err := c.do(ctx, http.MethodGet, "/v1/drains", nil, nil, &drains)
+	return drains, err
+}

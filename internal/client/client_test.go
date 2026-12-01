@@ -600,6 +600,50 @@ func TestSwitchEndpoints(t *testing.T) {
 	}
 }
 
+func TestListEndpoints(t *testing.T) {
+	c, recorded := testServer(t, map[string]string{
+		"GET /v1/volumes":         `{"message":"ok","data":{"data":[{"id":"v1","name":"acc-data"}],"totalCount":1}}`,
+		"GET /v1/storage/buckets": `{"message":"ok","data":{"data":[{"_id":"b1","name":"acc-uploads"}],"totalCount":1}}`,
+		"GET /v1/drains":          `{"message":"ok","data":[{"id":"d1","name":"acc-logs"}]}`,
+		"GET /v1/autoscaling":     `{"message":"ok","data":[{"_id":"g1","name":"acc-web"}]}`,
+	})
+	ctx := context.Background()
+
+	volumes, err := c.ListVolumes(ctx)
+	if err != nil || volumes[0].Name != "acc-data" {
+		t.Fatalf("volumes = %+v, %v", volumes, err)
+	}
+	buckets, err := c.ListBuckets(ctx, "env1")
+	if err != nil || buckets[0].ID != "b1" {
+		t.Fatalf("buckets = %+v, %v", buckets, err)
+	}
+	drains, err := c.ListDrains(ctx)
+	if err != nil || drains[0].Name != "acc-logs" {
+		t.Fatalf("drains = %+v, %v", drains, err)
+	}
+	groups, err := c.ListAutoscalingGroups(ctx)
+	if err != nil || groups[0].ID != "g1" {
+		t.Fatalf("groups = %+v, %v", groups, err)
+	}
+	if query := sent(t, recorded, "GET /v1/storage/buckets").Query; query != "environmentId=env1&limit=100&teamId=team-1" {
+		t.Fatalf("bucket query = %s", query)
+	}
+	if query := sent(t, recorded, "GET /v1/volumes").Query; query != "limit=100&teamId=team-1" {
+		t.Fatalf("volume query = %s", query)
+	}
+}
+
+func TestListQueryWithoutATeam(t *testing.T) {
+	c, recorded := testServer(t, map[string]string{"GET /v1/volumes": `{"message":"ok","data":{"data":[]}}`})
+	personal := New(c.baseURL, "key-1", "", "test")
+	if _, err := personal.ListVolumes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if query := sent(t, recorded, "GET /v1/volumes").Query; query != "limit=100" {
+		t.Fatalf("query = %s", query)
+	}
+}
+
 func TestRegionsReportsErrors(t *testing.T) {
 	c, _ := testServer(t, map[string]string{})
 	if _, err := c.Regions(context.Background()); !IsNotFound(err) {

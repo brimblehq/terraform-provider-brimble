@@ -62,12 +62,13 @@ go test ./internal/...
 
 Tests run the Terraform CLI against an in-memory fake of the Brimble API. CI requires 100% coverage of `internal/...`.
 
-Acceptance tests run against a real workspace and create billable resources. `TestAcceptanceProjectSettings` also needs a plan with volumes, autoscaling, alerting, log drains and rate limiting:
+Acceptance tests run against a real workspace and create billable resources for a few minutes. Use a workspace made only for them, on a plan with volumes, autoscaling, alerting, log drains and rate limiting, and a key with the **Full access** preset:
 
 ```sh
-TF_ACC=1 BRIMBLE_API_KEY=... BRIMBLE_API_URL=https://... BRIMBLE_TEAM_ID=... \
-  go test ./internal/provider -run Acceptance -timeout 90m
+BRIMBLE_API_KEY=... BRIMBLE_TEAM_ID=... ./scripts/acceptance.sh
 ```
+
+The script checks the key, runs `TestAcceptanceStack` and `TestAcceptanceProjectSettings`, then runs the sweepers, which delete any `acc-*` and `accps-*` environments (with their services, databases and buckets), volumes, log drains and autoscaling groups a failed run left behind. Set `BRIMBLE_API_URL` to test another Core.
 
 To try a local build, add a `dev_overrides` entry for `brimblehq/brimble` to your Terraform CLI configuration that points at the directory holding the built binary (`go build -o <dir>/terraform-provider-brimble .`).
 

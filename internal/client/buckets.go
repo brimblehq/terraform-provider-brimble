@@ -64,3 +64,15 @@ func (c *Client) StorageRegions(ctx context.Context) ([]StorageRegion, error) {
 	err := c.do(ctx, http.MethodGet, "/v1/storage/regions", nil, nil, &list)
 	return list.Regions, err
 }
+
+type bucketList struct {
+	Data []Bucket `json:"data"`
+}
+
+func (c *Client) ListBuckets(ctx context.Context, environmentID string) ([]Bucket, error) {
+	query := c.listQuery()
+	query.Set("environmentId", environmentID)
+	var list bucketList
+	err := c.do(ctx, http.MethodGet, "/v1/storage/buckets", query, nil, &list)
+	return list.Data, err
+}
