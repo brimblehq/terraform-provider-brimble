@@ -1,0 +1,600 @@
+package provider
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/float64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/brimblehq/terraform-provider-brimble/internal/client"
+)
+
+const (
+	deployTimeout   = 30 * time.Minute
+	defaultCPU      = 0.2
+	defaultMemory   = 0.5
+	defaultStorage  = 0.5
+	defaultType     = "web"
+	gitDocker       = "DOCKER"
+	dockerFramework = "docker"
+	portEnv         = "PORT"
+)
+
+type serviceResource struct {
+	client *client.Client
+}
+
+type repositoryModel struct {
+	Git            types.String `tfsdk:"git"`
+	Name           types.String `tfsdk:"name"`
+	Branch         types.String `tfsdk:"branch"`
+	InstallationID types.String `tfsdk:"installation_id"`
+}
+
+type registryCredentialsModel struct {
+	Username types.String `tfsdk:"username"`
+	Token    types.String `tfsdk:"token"`
+}
+
+type cronModel struct {
+	Expression types.String `tfsdk:"expression"`
+	Timezone   types.String `tfsdk:"timezone"`
+	Command    types.String `tfsdk:"command"`
+}
+
+type serviceModel struct {
+	ID                  types.String              `tfsdk:"id"`
+	Name                types.String              `tfsdk:"name"`
+	EnvironmentID       types.String              `tfsdk:"environment_id"`
+	Region              types.String              `tfsdk:"region"`
+	Type                types.String              `tfsdk:"type"`
+	Image               types.String              `tfsdk:"image"`
+	RegistryCredentials *registryCredentialsModel `tfsdk:"registry_credentials"`
+	Repository          *repositoryModel          `tfsdk:"repository"`
+	CPU                 types.Float64             `tfsdk:"cpu"`
+	Memory              types.Float64             `tfsdk:"memory"`
+	Disk                types.Float64             `tfsdk:"disk"`
+	Port                types.Int64               `tfsdk:"port"`
+	RootDirectory       types.String              `tfsdk:"root_directory"`
+	InstallCommand      types.String              `tfsdk:"install_command"`
+	BuildCommand        types.String              `tfsdk:"build_command"`
+	OutputDirectory     types.String              `tfsdk:"output_directory"`
+	StartCommand        types.String              `tfsdk:"start_command"`
+	PreStartCommand     types.String              `tfsdk:"pre_start_command"`
+	Dockerfile          types.String              `tfsdk:"dockerfile"`
+	WatchPaths          types.List                `tfsdk:"watch_paths"`
+	HealthCheckPath     types.String              `tfsdk:"health_check_path"`
+	Cron                *cronModel                `tfsdk:"cron"`
+	Public              types.Bool                `tfsdk:"public"`
+	HTTP2               types.Bool                `tfsdk:"http2"`
+	BuildCache          types.Bool                `tfsdk:"build_cache"`
+	BuildHealthCheck    types.Bool                `tfsdk:"build_health_check"`
+	DeployOnChange      types.Bool                `tfsdk:"deploy_on_change"`
+	Domain              types.String              `tfsdk:"domain"`
+	InternalURL         types.String              `tfsdk:"internal_url"`
+	Status              types.String              `tfsdk:"status"`
+}
+
+func newServiceResource() resource.Resource {
+	return &serviceResource{}
+}
+
+func coreServiceType(name string) string {
+	switch name {
+	case "web":
+		return "web-service"
+	case "worker", "static", "mcp":
+		return name
+	default:
+		return ""
+	}
+}
+
+func serviceTypeName(coreType string) string {
+	if coreType == "web-service" {
+		return "web"
+	}
+	return coreType
+}
+
+func (r *serviceResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_service"
+}
+
+func optionalComputedString(description string) schema.StringAttribute {
+	return schema.StringAttribute{
+		Description:   description,
+		Optional:      true,
+		Computed:      true,
+		PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+	}
+}
+
+func optionalComputedBool(description string) schema.BoolAttribute {
+	return schema.BoolAttribute{
+		Description:   description,
+		Optional:      true,
+		Computed:      true,
+		PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+	}
+}
+
+func optionalComputedFloat(description string) schema.Float64Attribute {
+	return schema.Float64Attribute{
+		Description:   description,
+		Optional:      true,
+		Computed:      true,
+		PlanModifiers: []planmodifier.Float64{float64planmodifier.UseStateForUnknown()},
+	}
+}
+
+func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
+	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
+	resp.Schema = schema.Schema{
+		Description: "A web service, worker, static site or MCP server, deployed from a Docker image or a git repository.",
+		Attributes: map[string]schema.Attribute{
+			"id":             schema.StringAttribute{Computed: true, PlanModifiers: keep},
+			"name":           schema.StringAttribute{Description: "Name of the service.", Required: true},
+			"environment_id": schema.StringAttribute{Description: "ID of the environment the service belongs to. Changing it replaces the service.", Required: true, PlanModifiers: replace},
+			"region":         schema.StringAttribute{Description: "ID of the region the service runs in.", Required: true},
+			"type": schema.StringAttribute{
+				Description: "One of web, worker, static or mcp.",
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(defaultType),
+			},
+			"image": schema.StringAttribute{
+				Description:   "Docker image to run, such as nginx:1.27. Set this or repository, not both. Switching between them replaces the service.",
+				Optional:      true,
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIf(sourceSwitched, "Switching between an image and a repository replaces the service.", "Switching between an image and a repository replaces the service.")},
+			},
+			"registry_credentials": schema.SingleNestedAttribute{
+				Description: "Credentials for a private registry. Changing them replaces the service.",
+				Optional:    true,
+				Attributes: map[string]schema.Attribute{
+					"username": schema.StringAttribute{Required: true},
+					"token":    schema.StringAttribute{Required: true, Sensitive: true},
+				},
+				PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplace()},
+			},
+			"repository": schema.SingleNestedAttribute{
+				Description: "Git repository to build. Set this or image, not both.",
+				Optional:    true,
+				Attributes: map[string]schema.Attribute{
+					"git":             schema.StringAttribute{Description: "GITHUB, GITLAB, BITBUCKET or ORIGIN. Changing it replaces the service.", Required: true, PlanModifiers: replace},
+					"name":            schema.StringAttribute{Description: "Repository, such as acme/api. Changing it replaces the service.", Required: true, PlanModifiers: replace},
+					"branch":          schema.StringAttribute{Description: "Branch to deploy.", Required: true},
+					"installation_id": schema.StringAttribute{Description: "Git app installation ID, needed for GitHub and Origin.", Optional: true, PlanModifiers: replace},
+				},
+			},
+			"cpu":               optionalComputedFloat("vCPUs."),
+			"memory":            optionalComputedFloat("Memory in GB."),
+			"disk":              optionalComputedFloat("Ephemeral disk in GB."),
+			"port":              schema.Int64Attribute{Description: "Port the app listens on, stored as the PORT environment variable.", Optional: true},
+			"root_directory":    optionalComputedString("Folder of the repository to build."),
+			"install_command":   optionalComputedString("Install command."),
+			"build_command":     optionalComputedString("Build command."),
+			"output_directory":  optionalComputedString("Build output folder, for static sites."),
+			"start_command":     optionalComputedString("Command that starts the service."),
+			"pre_start_command": optionalComputedString("Command run before each start, such as migrations."),
+			"dockerfile":        optionalComputedString("Dockerfile name, when building with Docker."),
+			"health_check_path": optionalComputedString("Path Brimble requests to check the service is healthy."),
+			"watch_paths": schema.ListAttribute{
+				Description:   "Paths that trigger a deploy when they change on push.",
+				ElementType:   types.StringType,
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+			},
+			"cron": schema.SingleNestedAttribute{
+				Description: "Run the service on a schedule instead of continuously.",
+				Optional:    true,
+				Attributes: map[string]schema.Attribute{
+					"expression": schema.StringAttribute{Required: true},
+					"timezone":   schema.StringAttribute{Required: true},
+					"command":    schema.StringAttribute{Optional: true},
+				},
+			},
+			"public":             optionalComputedBool("Accept traffic from the internet."),
+			"http2":              optionalComputedBool("Talk to the app over HTTP/2 (h2c)."),
+			"build_cache":        optionalComputedBool("Cache builds between deploys."),
+			"build_health_check": optionalComputedBool("Require a new deploy to pass health checks before it goes live."),
+			"deploy_on_change": schema.BoolAttribute{
+				Description: "Deploy when a change needs a new deployment. When false, changes are saved and apply on the next deploy.",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(true),
+			},
+			"domain":       schema.StringAttribute{Description: "Public URL of the service.", Computed: true},
+			"internal_url": schema.StringAttribute{Description: "Address on Brimble's private network.", Computed: true},
+			"status":       schema.StringAttribute{Description: "Current status, such as ACTIVE.", Computed: true},
+		},
+	}
+}
+
+func sourceSwitched(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+	resp.RequiresReplace = req.StateValue.IsNull() != req.PlanValue.IsNull()
+}
+
+func (r *serviceResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config serviceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	hasImage := !config.Image.IsNull()
+	hasRepository := config.Repository != nil
+	if hasImage == hasRepository {
+		resp.Diagnostics.AddAttributeError(path.Root("image"), "Choose one source", "Set either image or repository.")
+	}
+	if config.RegistryCredentials != nil && !hasImage {
+		resp.Diagnostics.AddAttributeError(path.Root("registry_credentials"), "Registry credentials need an image", "registry_credentials only applies to image services.")
+	}
+	if config.Type.IsNull() || config.Type.IsUnknown() {
+		return
+	}
+	if coreServiceType(config.Type.ValueString()) == "" {
+		resp.Diagnostics.AddAttributeError(path.Root("type"), "Unknown service type", "type must be web, worker, static or mcp.")
+	}
+}
+
+func (r *serviceResource) Configure(_ context.Context, req resource.ConfigureRequest, _ *resource.ConfigureResponse) {
+	if c, ok := req.ProviderData.(*client.Client); ok {
+		r.client = c
+	}
+}
+
+func (r *serviceResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan serviceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	created, err := r.client.CreateProject(ctx, createProjectRequest(plan))
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to create service", err.Error())
+		return
+	}
+	plan.ID = types.StringValue(created.ID)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), created.ID)...)
+
+	if err := r.client.ClaimProject(ctx, created.ID); err != nil {
+		resp.Diagnostics.AddError("Unable to hand the service to IaC", err.Error())
+		return
+	}
+	if err := r.waitForDeploy(ctx, created.ID, created.LogID); err != nil {
+		resp.Diagnostics.AddError("Service deploy failed", err.Error())
+		return
+	}
+
+	requested := plan.Type.ValueString()
+	_, diags := r.refresh(ctx, &plan)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	if plan.Type.ValueString() != requested {
+		resp.Diagnostics.AddError("Service type changed by your plan", fmt.Sprintf("Brimble created the service as %s, not %s. Your current plan doesn't include %s services.", plan.Type.ValueString(), requested, requested))
+	}
+}
+
+func (r *serviceResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state serviceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	found, diags := r.refresh(ctx, &state)
+	if !found {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+func (r *serviceResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, state serviceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	result, err := r.client.UpdateSettings(ctx, state.ID.ValueString(), settingsUpdate(plan, state))
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to update service", err.Error())
+		return
+	}
+	if result.Deployed {
+		if err := r.waitForDeploy(ctx, state.ID.ValueString(), result.LogID); err != nil {
+			resp.Diagnostics.AddError("Service deploy failed", err.Error())
+			return
+		}
+	}
+	plan.ID = state.ID
+	_, diags := r.refresh(ctx, &plan)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+func (r *serviceResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state serviceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	err := r.client.DeleteProject(ctx, state.ID.ValueString())
+	if err != nil && !client.IsNotFound(err) {
+		resp.Diagnostics.AddError("Unable to delete service", err.Error())
+	}
+}
+
+func (r *serviceResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if err := r.client.ClaimProject(ctx, req.ID); err != nil {
+		resp.Diagnostics.AddError("Unable to hand the service to IaC", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("deploy_on_change"), true)...)
+}
+
+func (r *serviceResource) waitForDeploy(ctx context.Context, projectID, logID string) error {
+	if logID == "" {
+		return nil
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, deployTimeout)
+	defer cancel()
+	return r.client.WaitForDeploy(waitCtx, projectID, logID)
+}
+
+func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) (bool, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	project, err := r.client.GetProject(ctx, model.ID.ValueString())
+	if client.IsNotFound(err) {
+		return false, diags
+	}
+	if err != nil {
+		diags.AddError("Unable to read service", err.Error())
+		return true, diags
+	}
+	settings, err := r.client.GetSettings(ctx, model.ID.ValueString())
+	if err != nil {
+		diags.AddError("Unable to read service settings", err.Error())
+		return true, diags
+	}
+
+	model.Name = types.StringValue(settings.Name)
+	model.EnvironmentID = types.StringValue(project.EnvironmentID)
+	model.Region = types.StringValue(settings.Configurations.Region)
+	model.Type = types.StringValue(serviceTypeName(settings.ServiceType))
+	model.CPU = types.Float64Value(settings.Configurations.CPU)
+	model.Memory = types.Float64Value(settings.Configurations.Memory)
+	model.Disk = types.Float64Value(settings.Configurations.Storage)
+	model.Port = types.Int64PointerValue(settings.Port)
+	model.RootDirectory = types.StringValue(settings.RootDirectory)
+	model.InstallCommand = types.StringValue(settings.InstallCommand)
+	model.BuildCommand = types.StringValue(settings.BuildCommand)
+	model.OutputDirectory = types.StringValue(settings.OutputDirectory)
+	model.StartCommand = types.StringValue(settings.StartCommand)
+	model.PreStartCommand = types.StringValue(settings.PreStartCommand)
+	model.Dockerfile = types.StringValue(settings.Dockerfile)
+	model.HealthCheckPath = types.StringValue(settings.HealthCheckPath)
+	model.HTTP2 = types.BoolValue(settings.HTTP2)
+	model.BuildCache = types.BoolValue(settings.BuildCacheEnabled)
+	model.Public = types.BoolValue(settings.Public == nil || *settings.Public)
+	model.BuildHealthCheck = types.BoolValue(settings.BuildHealthCheck == nil || *settings.BuildHealthCheck)
+	model.Domain = types.StringValue(project.Domain)
+	model.InternalURL = types.StringValue(project.InternalURL)
+	model.Status = types.StringValue(project.Status)
+
+	watchPaths := make([]attr.Value, 0, len(settings.WatchPaths))
+	for _, watchPath := range settings.WatchPaths {
+		watchPaths = append(watchPaths, types.StringValue(watchPath))
+	}
+	model.WatchPaths = types.ListValueMust(types.StringType, watchPaths)
+
+	if settings.Image != "" {
+		model.Image = types.StringValue(settings.Image)
+	}
+	if model.Repository != nil {
+		model.Repository.Branch = types.StringValue(settings.Branch)
+	}
+	model.Cron = nil
+	if settings.CronEnabled {
+		model.Cron = &cronModel{
+			Expression: types.StringValue(settings.CronExpression),
+			Timezone:   types.StringValue(settings.CronTimezone),
+			Command:    optionalString(settings.CronCommand),
+		}
+	}
+	return true, diags
+}
+
+func imageTag(image string) string {
+	name := image[strings.LastIndex(image, "/")+1:]
+	if at := strings.Index(name, "@"); at >= 0 {
+		return name[at+1:]
+	}
+	if colon := strings.LastIndex(name, ":"); colon >= 0 {
+		return name[colon+1:]
+	}
+	return "latest"
+}
+
+func floatOr(value types.Float64, fallback float64) float64 {
+	if value.IsNull() || value.IsUnknown() {
+		return fallback
+	}
+	return value.ValueFloat64()
+}
+
+func knownString(value types.String) *string {
+	if value.IsNull() || value.IsUnknown() {
+		return nil
+	}
+	return value.ValueStringPointer()
+}
+
+func knownBool(value types.Bool) *bool {
+	if value.IsNull() || value.IsUnknown() {
+		return nil
+	}
+	return value.ValueBoolPointer()
+}
+
+func stringList(value types.List) []string {
+	if value.IsNull() || value.IsUnknown() {
+		return nil
+	}
+	items := make([]string, 0, len(value.Elements()))
+	for _, element := range value.Elements() {
+		items = append(items, element.(types.String).ValueString())
+	}
+	return items
+}
+
+func createProjectRequest(plan serviceModel) client.CreateProjectRequest {
+	req := client.CreateProjectRequest{
+		Name:          plan.Name.ValueString(),
+		Type:          "import",
+		ServiceType:   coreServiceType(plan.Type.ValueString()),
+		EnvironmentID: plan.EnvironmentID.ValueString(),
+		Deploy:        true,
+		Configurations: client.Compute{
+			CPU:     floatOr(plan.CPU, defaultCPU),
+			Memory:  floatOr(plan.Memory, defaultMemory),
+			Storage: floatOr(plan.Disk, defaultStorage),
+			Region:  plan.Region.ValueString(),
+		},
+		RootDirectory:   knownString(plan.RootDirectory),
+		InstallCommand:  knownString(plan.InstallCommand),
+		BuildCommand:    knownString(plan.BuildCommand),
+		OutputDirectory: knownString(plan.OutputDirectory),
+		StartCommand:    knownString(plan.StartCommand),
+		PreStartCommand: knownString(plan.PreStartCommand),
+		Dockerfile:      knownString(plan.Dockerfile),
+		HealthCheckPath: knownString(plan.HealthCheckPath),
+		WatchPaths:      stringList(plan.WatchPaths),
+		Public:          knownBool(plan.Public),
+	}
+	if !plan.Port.IsNull() {
+		req.Environments = []client.NamedValue{{Name: portEnv, Value: strconv.FormatInt(plan.Port.ValueInt64(), 10)}}
+	}
+	if plan.Cron != nil {
+		enabled := true
+		req.CronEnabled = &enabled
+		req.CronExpression = plan.Cron.Expression.ValueStringPointer()
+		req.CronTimezone = plan.Cron.Timezone.ValueStringPointer()
+		req.CronCommand = knownString(plan.Cron.Command)
+	}
+	if plan.Repository != nil {
+		git := strings.ToUpper(plan.Repository.Git.ValueString())
+		req.Git = git
+		req.InstallationID = plan.Repository.InstallationID.ValueString()
+		req.Repo = client.Repository{Name: plan.Repository.Name.ValueString(), Branch: plan.Repository.Branch.ValueString(), Git: git, InstallationID: req.InstallationID}
+		return req
+	}
+	image := plan.Image.ValueString()
+	req.Git = gitDocker
+	req.Framework = dockerFramework
+	req.Repo = client.Repository{Name: image, Branch: imageTag(image), Git: gitDocker}
+	if plan.RegistryCredentials != nil {
+		req.RegistryCredentials = &client.RegistryCredentials{Username: plan.RegistryCredentials.Username.ValueString(), Token: plan.RegistryCredentials.Token.ValueString()}
+	}
+	return req
+}
+
+func changedString(plan, state types.String) *string {
+	if plan.IsUnknown() || plan.IsNull() || plan.Equal(state) {
+		return nil
+	}
+	return plan.ValueStringPointer()
+}
+
+func changedBool(plan, state types.Bool) *bool {
+	if plan.IsUnknown() || plan.IsNull() || plan.Equal(state) {
+		return nil
+	}
+	return plan.ValueBoolPointer()
+}
+
+func settingsUpdate(plan, state serviceModel) client.UpdateSettingsRequest {
+	update := client.UpdateSettingsRequest{
+		Name:              changedString(plan.Name, state.Name),
+		Image:             changedString(plan.Image, state.Image),
+		RootDirectory:     changedString(plan.RootDirectory, state.RootDirectory),
+		InstallCommand:    changedString(plan.InstallCommand, state.InstallCommand),
+		BuildCommand:      changedString(plan.BuildCommand, state.BuildCommand),
+		OutputDirectory:   changedString(plan.OutputDirectory, state.OutputDirectory),
+		StartCommand:      changedString(plan.StartCommand, state.StartCommand),
+		PreStartCommand:   changedString(plan.PreStartCommand, state.PreStartCommand),
+		Dockerfile:        changedString(plan.Dockerfile, state.Dockerfile),
+		HealthCheckPath:   changedString(plan.HealthCheckPath, state.HealthCheckPath),
+		Public:            changedBool(plan.Public, state.Public),
+		HTTP2:             changedBool(plan.HTTP2, state.HTTP2),
+		BuildCacheEnabled: changedBool(plan.BuildCache, state.BuildCache),
+		BuildHealthCheck:  changedBool(plan.BuildHealthCheck, state.BuildHealthCheck),
+		Deploy:            plan.DeployOnChange.ValueBool(),
+	}
+	if !plan.Type.Equal(state.Type) {
+		serviceType := coreServiceType(plan.Type.ValueString())
+		update.ServiceType = &serviceType
+	}
+	if !plan.Port.IsNull() && !plan.Port.Equal(state.Port) {
+		update.Port = plan.Port.ValueInt64Pointer()
+	}
+	if !plan.WatchPaths.IsUnknown() && !plan.WatchPaths.Equal(state.WatchPaths) {
+		update.WatchPaths = stringList(plan.WatchPaths)
+	}
+	if !plan.Region.Equal(state.Region) || !plan.CPU.Equal(state.CPU) || !plan.Memory.Equal(state.Memory) || !plan.Disk.Equal(state.Disk) {
+		update.Configurations = &client.Compute{
+			CPU:     floatOr(plan.CPU, state.CPU.ValueFloat64()),
+			Memory:  floatOr(plan.Memory, state.Memory.ValueFloat64()),
+			Storage: floatOr(plan.Disk, state.Disk.ValueFloat64()),
+			Region:  plan.Region.ValueString(),
+		}
+	}
+	if plan.Repository != nil && state.Repository != nil && !plan.Repository.Branch.Equal(state.Repository.Branch) {
+		update.Branch = plan.Repository.Branch.ValueStringPointer()
+	}
+	if plan.Cron != nil {
+		enabled := true
+		update.CronEnabled = &enabled
+		update.CronExpression = plan.Cron.Expression.ValueStringPointer()
+		update.CronTimezone = plan.Cron.Timezone.ValueStringPointer()
+		update.CronCommand = knownString(plan.Cron.Command)
+	}
+	if plan.Cron == nil && state.Cron != nil {
+		disabled := false
+		update.CronEnabled = &disabled
+	}
+	return update
+}

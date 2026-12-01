@@ -29,6 +29,7 @@ type CreateProjectRequest struct {
 	InstallationID      string               `json:"installationId,omitempty"`
 	RegistryCredentials *RegistryCredentials `json:"registry_credentials,omitempty"`
 	Configurations      Compute              `json:"configurations"`
+	Environments        []NamedValue         `json:"environments,omitempty"`
 	EnvironmentID       string               `json:"environmentId"`
 	TeamID              string               `json:"teamId,omitempty"`
 	Deploy              bool                 `json:"deploy"`
@@ -64,6 +65,7 @@ type Project struct {
 	Name              string             `json:"name"`
 	Status            string             `json:"status"`
 	ServiceType       string             `json:"serviceType"`
+	EnvironmentID     string             `json:"projectEnvironmentId"`
 	Domain            string             `json:"domain"`
 	InternalURL       string             `json:"internalUrl"`
 	ConnectionURI     string             `json:"connectionUri"`

@@ -12,6 +12,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+
+	"github.com/brimblehq/terraform-provider-brimble/internal/client"
 )
 
 type fakeEnvironment struct {
@@ -21,19 +23,33 @@ type fakeEnvironment struct {
 	InheritFrom *string `json:"inherit_from"`
 }
 
+type fakeProject struct {
+	environmentID string
+	settings      client.ProjectSettings
+	status        string
+	claimed       bool
+	logs          []client.DeployLog
+}
+
 type fakeCore struct {
-	t            *testing.T
-	server       *httptest.Server
-	mu           sync.Mutex
-	nextID       int
-	denyAccess   bool
-	failNext     map[string]int
-	environments map[string]*fakeEnvironment
+	t                  *testing.T
+	server             *httptest.Server
+	mu                 sync.Mutex
+	nextID             int
+	denyAccess         bool
+	downgradeToStatic  bool
+	deployStatus       string
+	skipDeployLog      bool
+	failReadAfterPatch bool
+	deploys            int
+	failNext           map[string]int
+	environments       map[string]*fakeEnvironment
+	projects           map[string]*fakeProject
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
-	core := &fakeCore{t: t, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}}
+	core := &fakeCore{t: t, deployStatus: "ACTIVE", failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
 	return core
@@ -124,6 +140,56 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(f.environments, parts[2])
 		reply(w, http.StatusOK, "ok", nil)
+	case "POST /v1/projects":
+		f.createProject(w, r)
+	case "GET /v1/projects/:id":
+		project, ok := f.project(w, parts[2])
+		if !ok {
+			return
+		}
+		reply(w, http.StatusOK, "ok", client.Project{ID: project.settings.ID, Name: project.settings.Name, Status: project.status, ServiceType: project.settings.ServiceType, EnvironmentID: project.environmentID, Domain: "https://" + project.settings.Name + ".brimble.app", InternalURL: project.settings.Name + ".internal:8000"})
+	case "GET /v1/projects/:id/settings":
+		project, ok := f.project(w, parts[2])
+		if !ok {
+			return
+		}
+		reply(w, http.StatusOK, "ok", project.settings)
+	case "PATCH /v1/projects/:id/settings":
+		project, ok := f.project(w, parts[2])
+		if !ok {
+			return
+		}
+		var update client.UpdateSettingsRequest
+		f.decode(r, &update)
+		if f.failReadAfterPatch {
+			f.failReadAfterPatch = false
+			f.failNext["GET /v1/projects/:id"]++
+		}
+		result := client.SettingsUpdate{Deployed: f.applySettings(project, update) && update.Deploy}
+		if result.Deployed {
+			result.LogID = f.deploy(project)
+		}
+		result.Settings = project.settings
+		reply(w, http.StatusOK, "ok", result)
+	case "PUT /v1/projects/:id/iac":
+		project, ok := f.project(w, parts[2])
+		if !ok {
+			return
+		}
+		project.claimed = true
+		reply(w, http.StatusOK, "ok", client.IacOwnership{KeyID: "key-1"})
+	case "DELETE /v1/projects/:id":
+		if _, ok := f.project(w, parts[2]); !ok {
+			return
+		}
+		delete(f.projects, parts[2])
+		reply(w, http.StatusOK, "ok", nil)
+	case "GET /v1/logs/:id":
+		project, ok := f.project(w, parts[2])
+		if !ok {
+			return
+		}
+		reply(w, http.StatusOK, "ok", client.DeployLogList{Logs: project.logs})
 	default:
 		f.t.Errorf("fake core has no route for %s %s", r.Method, r.URL.Path)
 		reply(w, http.StatusNotFound, "no route", nil)
@@ -153,4 +219,136 @@ func reply(w http.ResponseWriter, status int, message string, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"message": message, "data": data})
+}
+
+func (f *fakeCore) project(w http.ResponseWriter, id string) (*fakeProject, bool) {
+	project, ok := f.projects[id]
+	if !ok {
+		reply(w, http.StatusNotFound, "Project not found", nil)
+	}
+	return project, ok
+}
+
+func (f *fakeCore) deploy(project *fakeProject) string {
+	f.deploys++
+	log := client.DeployLog{ID: f.id("log"), Status: f.deployStatus, Message: "build finished"}
+	project.logs = append(project.logs, log)
+	project.status = f.deployStatus
+	return log.ID
+}
+
+func (f *fakeCore) createProject(w http.ResponseWriter, r *http.Request) {
+	var body client.CreateProjectRequest
+	f.decode(r, &body)
+	settings := client.ProjectSettings{
+		ID:              f.id("prj"),
+		Name:            body.Name,
+		ServiceType:     body.ServiceType,
+		Configurations:  body.Configurations,
+		WatchPaths:      body.WatchPaths,
+		RootDirectory:   valueOf(body.RootDirectory),
+		InstallCommand:  valueOf(body.InstallCommand),
+		BuildCommand:    valueOf(body.BuildCommand),
+		OutputDirectory: valueOf(body.OutputDirectory),
+		StartCommand:    valueOf(body.StartCommand),
+		PreStartCommand: valueOf(body.PreStartCommand),
+		Dockerfile:      valueOf(body.Dockerfile),
+		HealthCheckPath: valueOf(body.HealthCheckPath),
+		Public:          body.Public,
+	}
+	if f.downgradeToStatic {
+		settings.ServiceType = "static"
+	}
+	if body.Git == "DOCKER" {
+		settings.Image = body.Repo.Name
+	} else {
+		settings.Branch = body.Repo.Branch
+	}
+	for _, env := range body.Environments {
+		port, err := strconv.ParseInt(env.Value, 10, 64)
+		if env.Name == "PORT" && err == nil {
+			settings.Port = &port
+		}
+	}
+	if body.CronEnabled != nil {
+		settings.CronEnabled = *body.CronEnabled
+		settings.CronExpression = valueOf(body.CronExpression)
+		settings.CronTimezone = valueOf(body.CronTimezone)
+		settings.CronCommand = valueOf(body.CronCommand)
+	}
+	project := &fakeProject{environmentID: body.EnvironmentID, settings: settings}
+	f.projects[settings.ID] = project
+	logID := ""
+	if !f.skipDeployLog {
+		logID = f.deploy(project)
+	}
+	reply(w, http.StatusCreated, "ok", client.CreatedProject{ID: settings.ID, Name: settings.Name, LogID: logID})
+}
+
+func (f *fakeCore) applySettings(project *fakeProject, update client.UpdateSettingsRequest) bool {
+	changed := false
+	setString := func(target *string, value *string) {
+		if value != nil && *value != *target {
+			*target = *value
+			changed = true
+		}
+	}
+	setBool := func(target *bool, value *bool) {
+		if value != nil && *value != *target {
+			*target = *value
+			changed = true
+		}
+	}
+	settings := &project.settings
+	setString(&settings.Name, update.Name)
+	setString(&settings.ServiceType, update.ServiceType)
+	setString(&settings.Image, update.Image)
+	setString(&settings.Branch, update.Branch)
+	setString(&settings.RootDirectory, update.RootDirectory)
+	setString(&settings.InstallCommand, update.InstallCommand)
+	setString(&settings.BuildCommand, update.BuildCommand)
+	setString(&settings.OutputDirectory, update.OutputDirectory)
+	setString(&settings.StartCommand, update.StartCommand)
+	setString(&settings.PreStartCommand, update.PreStartCommand)
+	setString(&settings.Dockerfile, update.Dockerfile)
+	setString(&settings.HealthCheckPath, update.HealthCheckPath)
+	setString(&settings.CronExpression, update.CronExpression)
+	setString(&settings.CronTimezone, update.CronTimezone)
+	setString(&settings.CronCommand, update.CronCommand)
+	setBool(&settings.CronEnabled, update.CronEnabled)
+	setBool(&settings.HTTP2, update.HTTP2)
+	setBool(&settings.BuildCacheEnabled, update.BuildCacheEnabled)
+	if update.Public != nil {
+		settings.Public = update.Public
+		changed = true
+	}
+	if update.BuildHealthCheck != nil {
+		settings.BuildHealthCheck = update.BuildHealthCheck
+		changed = true
+	}
+	if update.Port != nil {
+		settings.Port = update.Port
+		changed = true
+	}
+	if update.Configurations != nil {
+		settings.Configurations = *update.Configurations
+		changed = true
+	}
+	if update.WatchPaths != nil {
+		settings.WatchPaths = update.WatchPaths
+		changed = true
+	}
+	if !settings.CronEnabled {
+		settings.CronExpression = ""
+		settings.CronTimezone = ""
+		settings.CronCommand = ""
+	}
+	return changed
+}
+
+func valueOf(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
