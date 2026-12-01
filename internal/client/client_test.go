@@ -190,7 +190,7 @@ func TestEndpointsUseTheRightMethodsAndPaths(t *testing.T) {
 	c, recorded := testServer(t, map[string]string{
 		"GET /v1/projects/p1/settings":                 `{"message":"ok","data":{"id":"p1","port":8080}}`,
 		"PATCH /v1/projects/p1/settings":               `{"message":"ok","data":{"deployed":true,"logId":"l1"}}`,
-		"PUT /v1/projects/p1/terraform":                ok,
+		"PUT /v1/projects/p1/iac":                      ok,
 		"DELETE /v1/projects/p1":                       ok,
 		"GET /v1/projects/available-databases":         `{"message":"ok","data":[{"_id":"img","name":"postgresql","version":"17","envs":[{"value":"POSTGRES_PASSWORD","type":"password"}]}]}`,
 		"POST /v1/projects/database":                   `{"message":"ok","data":{"id":"db1"}}`,
@@ -201,7 +201,7 @@ func TestEndpointsUseTheRightMethodsAndPaths(t *testing.T) {
 		"GET /v1/storage/buckets/b1":                   `{"message":"ok","data":{"_id":"b1"}}`,
 		"PATCH /v1/storage/buckets/b1":                 `{"message":"ok","data":{"_id":"b1","is_public":true}}`,
 		"DELETE /v1/storage/buckets/b1":                ok,
-		"PUT /v1/storage/buckets/b1/terraform":         ok,
+		"PUT /v1/storage/buckets/b1/iac":               ok,
 		"POST /v1/storage/buckets/b1/credentials":      `{"message":"ok","data":{"id":"c1","secretAccessKey":"U2FsdGVkX1c"}}`,
 		"GET /v1/storage/buckets/b1/credentials":       `{"message":"ok","data":[{"_id":"c1","access_key_id":"AK"}]}`,
 		"DELETE /v1/storage/buckets/b1/credentials/c1": ok,
@@ -350,7 +350,7 @@ func TestRegionsReportsErrors(t *testing.T) {
 }
 
 func TestAccessReportsTheKey(t *testing.T) {
-	c, _ := testServer(t, map[string]string{"GET /v1/terraform/access": `{"message":"ok","data":{"key_id":"key-1","team_id":"team-1"}}`})
+	c, _ := testServer(t, map[string]string{"GET /v1/iac/access": `{"message":"ok","data":{"key_id":"key-1","team_id":"team-1"}}`})
 	access, err := c.Access(context.Background())
 	if err != nil || access.KeyID != "key-1" || access.TeamID != "team-1" {
 		t.Fatalf("access = %+v err = %v", access, err)

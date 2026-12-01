@@ -72,37 +72,37 @@ type Project struct {
 	ProvisionProgress *ProvisionProgress `json:"provisionProgress"`
 }
 
-type TerraformOwnership struct {
+type IacOwnership struct {
 	KeyID     string `json:"key_id"`
 	ClaimedAt string `json:"claimed_at"`
 }
 
 type ProjectSettings struct {
-	ID                 string              `json:"id"`
-	Name               string              `json:"name"`
-	ServiceType        string              `json:"serviceType"`
-	Image              string              `json:"image"`
-	Branch             string              `json:"branch"`
-	RootDirectory      string              `json:"rootDirectory"`
-	InstallCommand     string              `json:"installCommand"`
-	BuildCommand       string              `json:"buildCommand"`
-	OutputDirectory    string              `json:"outputDirectory"`
-	StartCommand       string              `json:"startCommand"`
-	PreStartCommand    string              `json:"preStartCommand"`
-	Dockerfile         string              `json:"dockerfile"`
-	WatchPaths         []string            `json:"watchPaths"`
-	HealthCheckPath    string              `json:"healthCheckPath"`
-	Port               *int64              `json:"port"`
-	Configurations     Compute             `json:"configurations"`
-	CronEnabled        bool                `json:"cronEnabled"`
-	CronExpression     string              `json:"cronExpression"`
-	CronTimezone       string              `json:"cronTimezone"`
-	CronCommand        string              `json:"cronCommand"`
-	Public             *bool               `json:"public"`
-	HTTP2              bool                `json:"http2"`
-	BuildCacheEnabled  bool                `json:"buildCacheEnabled"`
-	BuildHealthCheck   *bool               `json:"buildHealthCheck"`
-	ManagedByTerraform *TerraformOwnership `json:"managedByTerraform"`
+	ID                string        `json:"id"`
+	Name              string        `json:"name"`
+	ServiceType       string        `json:"serviceType"`
+	Image             string        `json:"image"`
+	Branch            string        `json:"branch"`
+	RootDirectory     string        `json:"rootDirectory"`
+	InstallCommand    string        `json:"installCommand"`
+	BuildCommand      string        `json:"buildCommand"`
+	OutputDirectory   string        `json:"outputDirectory"`
+	StartCommand      string        `json:"startCommand"`
+	PreStartCommand   string        `json:"preStartCommand"`
+	Dockerfile        string        `json:"dockerfile"`
+	WatchPaths        []string      `json:"watchPaths"`
+	HealthCheckPath   string        `json:"healthCheckPath"`
+	Port              *int64        `json:"port"`
+	Configurations    Compute       `json:"configurations"`
+	CronEnabled       bool          `json:"cronEnabled"`
+	CronExpression    string        `json:"cronExpression"`
+	CronTimezone      string        `json:"cronTimezone"`
+	CronCommand       string        `json:"cronCommand"`
+	Public            *bool         `json:"public"`
+	HTTP2             bool          `json:"http2"`
+	BuildCacheEnabled bool          `json:"buildCacheEnabled"`
+	BuildHealthCheck  *bool         `json:"buildHealthCheck"`
+	ManagedByIac      *IacOwnership `json:"managedByIac"`
 }
 
 type UpdateSettingsRequest struct {
@@ -236,15 +236,15 @@ type UpdateBucketRequest struct {
 }
 
 type Bucket struct {
-	ID                 string                 `json:"_id"`
-	Name               string                 `json:"name"`
-	BucketName         string                 `json:"bucket_name"`
-	Region             string                 `json:"region"`
-	IsPublic           bool                   `json:"is_public"`
-	URL                string                 `json:"url"`
-	CorsRules          []StorageCorsRule      `json:"cors_rules"`
-	LifecycleRules     []StorageLifecycleRule `json:"lifecycle_rules"`
-	ManagedByTerraform *TerraformOwnership    `json:"managed_by_terraform"`
+	ID             string                 `json:"_id"`
+	Name           string                 `json:"name"`
+	BucketName     string                 `json:"bucket_name"`
+	Region         string                 `json:"region"`
+	IsPublic       bool                   `json:"is_public"`
+	URL            string                 `json:"url"`
+	CorsRules      []StorageCorsRule      `json:"cors_rules"`
+	LifecycleRules []StorageLifecycleRule `json:"lifecycle_rules"`
+	ManagedByIac   *IacOwnership          `json:"managed_by_iac"`
 }
 
 type CreatedCredential struct {

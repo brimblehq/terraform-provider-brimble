@@ -36,7 +36,7 @@ func (c *Client) DeleteBucket(ctx context.Context, id string, force bool) error 
 }
 
 func (c *Client) ClaimBucket(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodPut, bucketPath(id)+"/terraform", nil, nil, nil)
+	return c.do(ctx, http.MethodPut, bucketPath(id)+"/iac", nil, nil, nil)
 }
 
 type createCredentialRequest struct {

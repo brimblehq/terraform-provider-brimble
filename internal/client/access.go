@@ -12,6 +12,6 @@ type Access struct {
 
 func (c *Client) Access(ctx context.Context) (Access, error) {
 	var access Access
-	err := c.do(ctx, http.MethodGet, "/v1/terraform/access", nil, nil, &access)
+	err := c.do(ctx, http.MethodGet, "/v1/iac/access", nil, nil, &access)
 	return access, err
 }

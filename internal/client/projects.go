@@ -40,7 +40,7 @@ func (c *Client) UpdateSettings(ctx context.Context, id string, req UpdateSettin
 }
 
 func (c *Client) ClaimProject(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodPut, projectPath(id)+"/terraform", nil, nil, nil)
+	return c.do(ctx, http.MethodPut, projectPath(id)+"/iac", nil, nil, nil)
 }
 
 func (c *Client) ListDeployLogs(ctx context.Context, projectID string) (DeployLogList, error) {
