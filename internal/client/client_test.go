@@ -419,6 +419,43 @@ func TestAutoscalingAndAlertEndpoints(t *testing.T) {
 	}
 }
 
+func TestDrainEndpoints(t *testing.T) {
+	drain := `{"message":"ok","data":{"id":"d1","type":"s3","url":null,"headerKeys":[],"s3":{"bucket":"logs","region":"auto","endpoint":null,"keyPrefix":"","storageBucketId":"b1"},"sources":["app"],"status":"ok","statusReason":null}}`
+	c, recorded := testServer(t, map[string]string{
+		"POST /v1/drains":                              drain,
+		"GET /v1/drains/d1":                            drain,
+		"PATCH /v1/drains/d1":                          drain,
+		"DELETE /v1/drains/d1":                         drain,
+		"GET /v1/projects/p1/drains":                   `{"message":"ok","data":[{"id":"d1","subscription":{"id":null,"enabled":false,"disabledAt":null}}]}`,
+		"PATCH /v1/projects/p1/drains/d1/subscription": `{"message":"ok","data":{"id":"d1","subscription":{"enabled":true}}}`,
+	})
+	ctx := context.Background()
+
+	created, err := c.CreateDrain(ctx, LogDrainRequest{Name: "logs", Enabled: true, Headers: map[string]string{}})
+	if err != nil || created.S3.StorageBucketID != "b1" || created.URL != "" {
+		t.Fatalf("created = %+v, %v", created, err)
+	}
+	if _, err := c.GetDrain(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.UpdateDrain(ctx, "d1", LogDrainRequest{Name: "logs"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteDrain(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	drains, err := c.ProjectDrains(ctx, "p1")
+	if err != nil || drains[0].Subscription.Enabled {
+		t.Fatalf("drains = %+v, %v", drains, err)
+	}
+	if err := c.SetDrainSubscription(ctx, "p1", "d1", true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains((*recorded)[0].Body, `"headers":{}`) || strings.Contains((*recorded)[2].Body, "headers") || (*recorded)[5].Body != `{"enabled":true}` {
+		t.Fatalf("bodies = %+v", *recorded)
+	}
+}
+
 func TestRegionsReportsErrors(t *testing.T) {
 	c, _ := testServer(t, map[string]string{})
 	if _, err := c.Regions(context.Background()); !IsNotFound(err) {

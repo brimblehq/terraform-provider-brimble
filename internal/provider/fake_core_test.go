@@ -3,8 +3,10 @@ package provider
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,11 +82,14 @@ type fakeCore struct {
 	groups                          map[string]*client.AutoscalingGroup
 	failGroupReadAfterUpdate        bool
 	alertRules                      map[string]*client.AlertRule
+	drains                          map[string]*client.LogDrain
+	drainOrder                      []string
+	subscriptions                   map[string]bool
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
-	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}, volumes: map[string]*client.Volume{}, groups: map[string]*client.AutoscalingGroup{}, alertRules: map[string]*client.AlertRule{}}
+	core := &fakeCore{t: t, deployStatus: "ACTIVE", databasePhase: "ready", ciphertexts: map[string]string{}, buckets: map[string]*fakeBucket{}, envs: map[string][]client.Env{}, domains: map[string]fakeDomain{}, failNext: map[string]int{}, environments: map[string]*fakeEnvironment{}, projects: map[string]*fakeProject{}, volumes: map[string]*client.Volume{}, groups: map[string]*client.AutoscalingGroup{}, alertRules: map[string]*client.AlertRule{}, drains: map[string]*client.LogDrain{}, subscriptions: map[string]bool{}}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
 	return core
@@ -560,6 +565,66 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		f.decode(r, &body)
 		project.settings.AlertingEnabled = &body.Enabled
 		reply(w, http.StatusOK, "ok", map[string]bool{"alerting_enabled": body.Enabled})
+	case "POST /v1/drains":
+		if len(f.drains) >= 2 {
+			reply(w, http.StatusBadRequest, "drain_limit_reached", nil)
+			return
+		}
+		var body client.LogDrainRequest
+		f.decode(r, &body)
+		drain := &client.LogDrain{ID: f.id("drain"), Type: "https", Sources: []string{"app", "system"}, HeaderKeys: []string{}}
+		applyDrainBody(drain, body)
+		f.drains[drain.ID] = drain
+		f.drainOrder = append(f.drainOrder, drain.ID)
+		reply(w, http.StatusOK, "ok", drain)
+	case "GET /v1/drains/:id":
+		drain, ok := f.drains[parts[2]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Log drain not found", nil)
+			return
+		}
+		reply(w, http.StatusOK, "ok", drain)
+	case "PATCH /v1/drains/:id":
+		drain, ok := f.drains[parts[2]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Log drain not found", nil)
+			return
+		}
+		var body client.LogDrainRequest
+		f.decode(r, &body)
+		applyDrainBody(drain, body)
+		reply(w, http.StatusOK, "ok", drain)
+	case "DELETE /v1/drains/:id":
+		drain, ok := f.drains[parts[2]]
+		if !ok {
+			reply(w, http.StatusNotFound, "Log drain not found", nil)
+			return
+		}
+		delete(f.drains, parts[2])
+		reply(w, http.StatusOK, "ok", drain)
+	case "GET /v1/projects/:id/drains":
+		if _, ok := f.project(w, parts[2]); !ok {
+			return
+		}
+		drains := []client.ProjectDrain{}
+		for _, id := range f.drainOrder {
+			if _, ok := f.drains[id]; ok {
+				drains = append(drains, client.ProjectDrain{ID: id, Subscription: client.DrainSubscription{Enabled: f.subscriptions[parts[2]+"/"+id]}})
+			}
+		}
+		reply(w, http.StatusOK, "ok", drains)
+	case "PATCH /v1/projects/:id/drains/:id/subscription":
+		if _, ok := f.project(w, parts[2]); !ok {
+			return
+		}
+		if _, ok := f.drains[parts[4]]; !ok {
+			reply(w, http.StatusNotFound, "Log drain not found", nil)
+			return
+		}
+		var body client.DrainSubscription
+		f.decode(r, &body)
+		f.subscriptions[parts[2]+"/"+parts[4]] = body.Enabled
+		reply(w, http.StatusOK, "ok", client.ProjectDrain{ID: parts[4], Subscription: body})
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
@@ -577,6 +642,7 @@ var routeWords = map[string]bool{
 	"tls": true, "pgbouncer": true, "storage": true, "buckets": true, "credentials": true, "regions": true,
 	"environments": true, "envs": true, "domains": true, "decrypt": true, "access": true,
 	"volumes": true, "volume": true, "detach": true, "autoscaling": true, "alert-rules": true, "alerting": true,
+	"drains": true, "subscription": true,
 }
 
 func routePattern(path string) string {
@@ -803,6 +869,38 @@ func applyRule(rule *client.AlertRule, body client.AlertRuleRequest) string {
 		rule.Enabled = *body.Enabled
 	}
 	return ""
+}
+
+func applyDrainBody(drain *client.LogDrain, body client.LogDrainRequest) {
+	drain.Name = body.Name
+	if body.Type != "" {
+		drain.Type = body.Type
+	}
+	if body.URL != "" {
+		drain.URL = body.URL
+		if !strings.Contains(strings.TrimPrefix(body.URL, "https://"), "/") {
+			drain.URL += "/"
+		}
+	}
+	if len(body.Sources) > 0 {
+		drain.Sources = body.Sources
+	}
+	if body.Headers != nil {
+		drain.HeaderKeys = slices.Sorted(maps.Keys(body.Headers))
+	}
+	if body.S3 != nil {
+		drain.S3 = &client.DrainS3{StorageBucketID: body.S3.StorageBucketID, Bucket: body.S3.Bucket, Region: body.S3.Region, Endpoint: body.S3.Endpoint, KeyPrefix: body.S3.KeyPrefix}
+		if body.S3.StorageBucketID != "" && body.S3.Bucket == "" {
+			drain.S3.Bucket = "managed-logs"
+			drain.S3.Region = "auto"
+			drain.S3.Endpoint = "https://storage.brimble.io"
+		}
+	}
+	drain.Status = "ok"
+	drain.StatusReason = ""
+	if !body.Enabled {
+		drain.Status = "disabled_user"
+	}
 }
 
 func (f *fakeCore) detach(project *fakeProject) {

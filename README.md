@@ -21,7 +21,7 @@ provider "brimble" {
 }
 ```
 
-The API key needs the `iac.manage` scope, plus the scopes for what you manage: `project.*`, `env.*`, `environment.*`, `storage.*`, `domain.*`, `volume.*` and `autoscaling.*`. The provider checks for `iac.manage` before planning.
+The API key needs the `iac.manage` scope, plus the scopes for what you manage: `project.*`, `env.*`, `environment.*`, `storage.*`, `domain.*`, `volume.*`, `autoscaling.*` and `drain.*`. The provider checks for `iac.manage` before planning.
 
 `api_url` (or `BRIMBLE_API_URL`) points the provider at another Core API, such as staging.
 
@@ -34,6 +34,8 @@ The API key needs the `iac.manage` scope, plus the scopes for what you manage: `
 | `brimble_volume` | Every attribute replaces the volume. It can't be deleted while a service uses it. |
 | `brimble_autoscaling_group` | Shared by services through `autoscaling_group_id`. Changing a group redeploys every service using it; it can't be deleted while one does. |
 | `brimble_alert_rule` | At most 10 per service. `channel_ids` only with `channel_mode = "specific_channels"`. Import ID: `project_id/rule_id`. Turn a service's notifications off with `brimble_service.alerting_enabled`. |
+| `brimble_log_drain` | `https` or `s3`, at most 2 per workspace. Header values and S3 keys are write-only, so changes made outside Terraform to them aren't detected (header names are). |
+| `brimble_log_drain_subscription` | Sends a service's logs to a drain. Import ID: `project_id/drain_id`. |
 | `brimble_database` | `engine` and `version` from the `brimble_database_engines` data source. `connection_string` is sensitive. TLS and PgBouncer can be turned on, not off. |
 | `brimble_bucket` | `force_destroy` deletes a bucket that still holds objects. |
 | `brimble_bucket_credential` | The secret is only available at creation, so credentials can't be imported. |
