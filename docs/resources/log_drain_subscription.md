@@ -3,12 +3,12 @@
 page_title: "brimble_log_drain_subscription Resource - brimble"
 subcategory: ""
 description: |-
-  Send a service's logs to a drain owned by the same workspace. Import ID: project_id/drain_id.
+  Send a service's logs to a drain owned by the same workspace. Import ID: service/drain name, such as web/logs.
 ---
 
 # brimble_log_drain_subscription (Resource)
 
-Send a service's logs to a drain owned by the same workspace. Import ID: project_id/drain_id.
+Send a service's logs to a drain owned by the same workspace. Import ID: service/drain name, such as web/logs.
 
 ## Example Usage
 
@@ -38,5 +38,5 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-terraform import brimble_log_drain_subscription.web 6650f1c2a9b3e40012345678/6650f1c2a9b3e40087654321
+terraform import brimble_log_drain_subscription.web web/logs
 ```

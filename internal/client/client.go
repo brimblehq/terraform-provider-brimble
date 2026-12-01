@@ -152,3 +152,13 @@ func apiError(status int, raw []byte) error {
 	}
 	return &APIError{Status: status, Message: message, Body: string(raw)}
 }
+
+const listPageSize = "100"
+
+func (c *Client) listQuery() url.Values {
+	query := url.Values{"limit": {listPageSize}}
+	if c.teamID != "" {
+		query.Set("teamId", c.teamID)
+	}
+	return query
+}

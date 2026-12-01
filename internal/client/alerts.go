@@ -64,3 +64,9 @@ func (c *Client) DeleteAlertRule(ctx context.Context, projectID, ruleID string) 
 func (c *Client) SetAlerting(ctx context.Context, projectID string, enabled bool) error {
 	return c.do(ctx, http.MethodPatch, projectPath(projectID)+"/alerting", nil, switchRequest{Enabled: enabled}, nil)
 }
+
+func (c *Client) ListAlertRules(ctx context.Context, projectID string) ([]AlertRule, error) {
+	var rules []AlertRule
+	err := c.do(ctx, http.MethodGet, alertRulesPath(projectID), nil, nil, &rules)
+	return rules, err
+}

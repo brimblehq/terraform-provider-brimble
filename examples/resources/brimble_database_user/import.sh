@@ -1,1 +1,1 @@
-terraform import brimble_database_user.reporting 6650f1c2a9b3e40012345678/6650f1c2a9b3e40087654321
+terraform import brimble_database_user.reporting app-db/reporting

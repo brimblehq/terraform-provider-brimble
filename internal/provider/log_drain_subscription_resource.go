@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -35,7 +34,7 @@ func (r *logDrainSubscriptionResource) Metadata(_ context.Context, req resource.
 func (r *logDrainSubscriptionResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		Description: "Send a service's logs to a drain owned by the same workspace. Import ID: project_id/drain_id.",
+		Description: "Send a service's logs to a drain owned by the same workspace. Import ID: service/drain name, such as web/logs.",
 		Attributes: map[string]schema.Attribute{
 			"id":         schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"project_id": schema.StringAttribute{Description: "ID of the service.", Required: true, PlanModifiers: replace},
@@ -108,12 +107,27 @@ func (r *logDrainSubscriptionResource) Delete(ctx context.Context, req resource.
 }
 
 func (r *logDrainSubscriptionResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	projectID, drainID, ok := strings.Cut(req.ID, "/")
-	if !ok || projectID == "" || drainID == "" {
-		resp.Diagnostics.AddError("Invalid import ID", "Use project_id/drain_id.")
+	serviceRef, drainRef, ok := splitLast(req.ID)
+	if !ok {
+		resp.Diagnostics.AddError("Invalid import ID", "Use service/drain name, such as web/logs.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), projectID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("drain_id"), drainID)...)
+	project, err := resolveProject(ctx, r.client, serviceRef)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the service", err.Error())
+		return
+	}
+	drains, err := r.client.ProjectDrains(ctx, project.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read the service's drains", err.Error())
+		return
+	}
+	drain, err := pickOne("log drain", drainRef, drains, func(d client.ProjectDrain) string { return d.ID }, func(d client.ProjectDrain) string { return d.Name })
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the log drain", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), project.ID+"/"+drain.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), project.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("drain_id"), drain.ID)...)
 }

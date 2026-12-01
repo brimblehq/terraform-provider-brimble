@@ -36,19 +36,21 @@ Full documentation for every resource and data source is on the [Terraform Regis
 | `brimble_service` | From `image` or `repository`. Changes deploy only when they need a new deployment; set `deploy_on_change = false` to save without deploying. Attach a `volume`, or let Brimble create a `persistent_disk` (grows, never shrinks); volume changes always deploy. To swap volumes, remove the block and apply first. Also sets `maintenance`, `preview_deployments`, `preview_branch_pattern`, `cross_environment_access` and `password` (write-only; remove it to turn protection off). Maintenance and password protection need a paid plan, also to turn off. |
 | `brimble_volume` | Every attribute replaces the volume. It can't be deleted while a service uses it. |
 | `brimble_autoscaling_group` | Shared by services through `autoscaling_group_id`. Changing a group redeploys every service using it; it can't be deleted while one does. |
-| `brimble_alert_rule` | At most 10 per service. `channel_ids` only with `channel_mode = "specific_channels"`. Import ID: `project_id/rule_id`. Turn a service's notifications off with `brimble_service.alerting_enabled`. |
+| `brimble_alert_rule` | At most 10 per service. `channel_ids` only with `channel_mode = "specific_channels"`. Import ID: `service/rule name`. Turn a service's notifications off with `brimble_service.alerting_enabled`. |
 | `brimble_log_drain` | `https` or `s3`, at most 2 per workspace. Header values and S3 keys are write-only, so changes made outside Terraform to them aren't detected (header names are). |
-| `brimble_log_drain_subscription` | Sends a service's logs to a drain. Import ID: `project_id/drain_id`. |
-| `brimble_database_user` | PostgreSQL, MySQL, MariaDB, MongoDB and ClickHouse. `password` is generated when left out; changing it replaces the user. Import ID: `database_id/user_id` (password not imported). |
-| `brimble_bucket_link` | Writes the bucket's `AWS_*` variables into a service's production environment; don't manage those names with `brimble_env_var`. Import ID: `bucket_id/project_id`. |
-| `brimble_networking` | One per service. Settings left out keep their values; destroy restores Brimble's defaults. A 503 means Brimble saved the settings but couldn't apply them at the CDN; apply again. Import ID: the service ID. |
-| `brimble_rate_limits` | One per service. `zones` replaces all zones; destroy clears them. Needs a plan with rate limiting, also to destroy. Import ID: the service ID. |
-| `brimble_config_file` | At most 20 per service; changes apply on the next deploy. `mount_path` is the full file path. Import ID: `project_id/file_id`. |
+| `brimble_log_drain_subscription` | Sends a service's logs to a drain. Import ID: `service/drain name`. |
+| `brimble_database_user` | PostgreSQL, MySQL, MariaDB, MongoDB and ClickHouse. `password` is generated when left out; changing it replaces the user. Import ID: `database/username` (password not imported). |
+| `brimble_bucket_link` | Writes the bucket's `AWS_*` variables into a service's production environment; don't manage those names with `brimble_env_var`. Import ID: `bucket/service`. |
+| `brimble_networking` | One per service. Settings left out keep their values; destroy restores Brimble's defaults. A 503 means Brimble saved the settings but couldn't apply them at the CDN; apply again. Import ID: the service name. |
+| `brimble_rate_limits` | One per service. `zones` replaces all zones; destroy clears them. Needs a plan with rate limiting, also to destroy. Import ID: the service name. |
+| `brimble_config_file` | At most 20 per service; changes apply on the next deploy. `mount_path` is the full file path. Import ID: `service/file name`. |
 | `brimble_database` | `engine` and `version` from the `brimble_database_engines` data source. `connection_string` is sensitive. TLS and PgBouncer can be turned on, not off. |
 | `brimble_bucket` | `force_destroy` deletes a bucket that still holds objects. |
 | `brimble_bucket_credential` | The secret is only available at creation, so credentials can't be imported. |
-| `brimble_env_var` | `PORT` belongs to `brimble_service.port`. Import ID: `project_id/environment/name`. |
+| `brimble_env_var` | `PORT` belongs to `brimble_service.port`. Import ID: `service/environment/name`. |
 | `brimble_domain` | `dns_records` lists the records to create at your DNS provider. Import ID: the domain name. |
+
+Resources import by the names shown in the dashboard. Service and database names are unique only within an environment, so `web` works when one environment has a service called web, and `staging/web` picks one when several do; the same applies to the service part of any import ID. Names that aren't unique, such as two log drains called `logs`, fail with an error asking for the ID, which is always accepted too.
 
 Data sources: `brimble_regions`, `brimble_storage_regions`, `brimble_database_engines`, `brimble_environment`, `brimble_service`.
 
@@ -62,12 +64,13 @@ go test ./internal/...
 
 Tests run the Terraform CLI against an in-memory fake of the Brimble API. CI requires 100% coverage of `internal/...`.
 
-Acceptance tests run against a real workspace and create billable resources. `TestAcceptanceProjectSettings` also needs a plan with volumes, autoscaling, alerting, log drains and rate limiting:
+Acceptance tests run against a real workspace and create billable resources for a few minutes. Use a workspace made only for them, on a plan with volumes, autoscaling, alerting, log drains and rate limiting, and a key with the **Full access** preset:
 
 ```sh
-TF_ACC=1 BRIMBLE_API_KEY=... BRIMBLE_API_URL=https://... BRIMBLE_TEAM_ID=... \
-  go test ./internal/provider -run Acceptance -timeout 90m
+BRIMBLE_API_KEY=... BRIMBLE_TEAM_ID=... ./scripts/acceptance.sh
 ```
+
+The script checks the key, runs `TestAcceptanceStack` and `TestAcceptanceProjectSettings`, then runs the sweepers, which delete any `acc-*` and `accps-*` environments (with their services, databases and buckets), volumes, log drains and autoscaling groups a failed run left behind. Set `BRIMBLE_API_URL` to test another Core.
 
 To try a local build, add a `dev_overrides` entry for `brimblehq/brimble` to your Terraform CLI configuration that points at the directory holding the built binary (`go build -o <dir>/terraform-provider-brimble .`).
 

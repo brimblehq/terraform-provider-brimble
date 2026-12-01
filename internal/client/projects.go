@@ -48,3 +48,9 @@ func (c *Client) ListDeployLogs(ctx context.Context, projectID string) ([]Deploy
 	err := c.do(ctx, http.MethodGet, "/v1/logs/"+url.PathEscape(projectID), nil, nil, &list)
 	return list.Logs, err
 }
+
+func (c *Client) FindProject(ctx context.Context, name, environmentID string) (Project, error) {
+	var project Project
+	err := c.do(ctx, http.MethodGet, projectPath(name), url.Values{"environmentId": {environmentID}}, nil, &project)
+	return project, err
+}

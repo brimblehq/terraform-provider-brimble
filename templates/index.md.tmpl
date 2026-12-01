@@ -41,6 +41,10 @@ The key needs the `iac.manage` scope (group "Infrastructure as code") plus the s
 
 Services, databases and buckets that Terraform creates or imports are marked as managed by infrastructure as code (IaC). The dashboard shows them as read-only, and brimble.toml plans skip them. Manage each resource with one tool: remove it from Terraform state before managing it with brimble.toml or the dashboard again.
 
+## Import
+
+Import existing resources by the names shown in the dashboard, such as `terraform import brimble_service.web web`. Service and database names are unique only within an environment: when more than one environment has a service called `web`, use `staging/web`. Each resource page lists its import format. IDs are accepted too.
+
 ## Deploys
 
 `terraform apply` deploys a service only when a change needs a new deployment, such as the image, commands, port, resources or region. Other settings save without deploying. Set `deploy_on_change = false` on `brimble_service` to save every change without deploying, for teams that deploy from git pushes.

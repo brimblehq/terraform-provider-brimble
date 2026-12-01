@@ -51,3 +51,13 @@ func (c *Client) DeleteVolume(ctx context.Context, id string) error {
 func (c *Client) DetachVolume(ctx context.Context, projectID string) error {
 	return c.do(ctx, http.MethodPost, projectPath(projectID)+"/volume/detach", nil, nil, nil)
 }
+
+type volumeList struct {
+	Data []Volume `json:"data"`
+}
+
+func (c *Client) ListVolumes(ctx context.Context) ([]Volume, error) {
+	var list volumeList
+	err := c.do(ctx, http.MethodGet, "/v1/volumes", c.listQuery(), nil, &list)
+	return list.Data, err
+}

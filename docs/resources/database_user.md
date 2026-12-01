@@ -3,12 +3,12 @@
 page_title: "brimble_database_user Resource - brimble"
 subcategory: ""
 description: |-
-  An extra user on a PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse database. Import ID: database_id/user_id; the password can't be imported.
+  An extra user on a PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse database. Import ID: database/username, such as app-db/reporting; the password can't be imported.
 ---
 
 # brimble_database_user (Resource)
 
-An extra user on a PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse database. Import ID: database_id/user_id; the password can't be imported.
+An extra user on a PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse database. Import ID: database/username, such as app-db/reporting; the password can't be imported.
 
 ## Example Usage
 
@@ -52,5 +52,5 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-terraform import brimble_database_user.reporting 6650f1c2a9b3e40012345678/6650f1c2a9b3e40087654321
+terraform import brimble_database_user.reporting app-db/reporting
 ```

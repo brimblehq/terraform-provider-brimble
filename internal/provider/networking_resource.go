@@ -173,8 +173,13 @@ func (r *networkingResource) Delete(ctx context.Context, req resource.DeleteRequ
 }
 
 func (r *networkingResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), req.ID)...)
+	project, err := resolveProject(ctx, r.client, req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the service", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), project.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), project.ID)...)
 }
 
 func (r *networkingResource) save(ctx context.Context, plan *networkingModel, settings client.NetworkSettings) diag.Diagnostics {

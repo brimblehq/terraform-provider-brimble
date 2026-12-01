@@ -3,12 +3,12 @@
 page_title: "brimble_bucket_link Resource - brimble"
 subcategory: ""
 description: |-
-  Give a service a bucket's S3 settings. Brimble writes AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_ENDPOINT_URL and AWS_S3_BUCKET into the service's production variables, so don't also manage those with brimble_env_var. Import ID: bucket_id/project_id.
+  Give a service a bucket's S3 settings. Brimble writes AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_ENDPOINT_URL and AWS_S3_BUCKET into the service's production variables, so don't also manage those with brimble_env_var. Import ID: bucket/service, such as uploads/web.
 ---
 
 # brimble_bucket_link (Resource)
 
-Give a service a bucket's S3 settings. Brimble writes AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_ENDPOINT_URL and AWS_S3_BUCKET into the service's production variables, so don't also manage those with brimble_env_var. Import ID: bucket_id/project_id.
+Give a service a bucket's S3 settings. Brimble writes AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_ENDPOINT_URL and AWS_S3_BUCKET into the service's production variables, so don't also manage those with brimble_env_var. Import ID: bucket/service, such as uploads/web.
 
 ## Example Usage
 
@@ -42,5 +42,5 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-terraform import brimble_bucket_link.worker 6650f1c2a9b3e40012345678/6650f1c2a9b3e40087654321
+terraform import brimble_bucket_link.worker uploads/worker
 ```

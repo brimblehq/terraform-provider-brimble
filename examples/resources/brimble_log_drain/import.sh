@@ -1,1 +1,1 @@
-terraform import brimble_log_drain.https 6650f1c2a9b3e40012345678
+terraform import brimble_log_drain.https logs

@@ -3,12 +3,12 @@
 page_title: "brimble_alert_rule Resource - brimble"
 subcategory: ""
 description: |-
-  Notify the service owner's channels when a metric crosses a threshold. A service has at most 10 rules. Import ID: project_id/rule_id.
+  Notify the service owner's channels when a metric crosses a threshold. A service has at most 10 rules. Import ID: service/rule name, such as web/High CPU.
 ---
 
 # brimble_alert_rule (Resource)
 
-Notify the service owner's channels when a metric crosses a threshold. A service has at most 10 rules. Import ID: project_id/rule_id.
+Notify the service owner's channels when a metric crosses a threshold. A service has at most 10 rules. Import ID: service/rule name, such as web/High CPU.
 
 ## Example Usage
 
@@ -53,5 +53,5 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-terraform import brimble_alert_rule.cpu 6650f1c2a9b3e40012345678/6650f1c2a9b3e40087654321
+terraform import brimble_alert_rule.cpu "web/High CPU"
 ```

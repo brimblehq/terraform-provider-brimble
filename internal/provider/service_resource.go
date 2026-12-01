@@ -483,11 +483,16 @@ func (r *serviceResource) Delete(ctx context.Context, req resource.DeleteRequest
 }
 
 func (r *serviceResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	if err := r.client.ClaimProject(ctx, req.ID); err != nil {
+	project, err := resolveProject(ctx, r.client, req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the service", err.Error())
+		return
+	}
+	if err := r.client.ClaimProject(ctx, project.ID); err != nil {
 		resp.Diagnostics.AddError("Unable to hand the service to IaC", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), project.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("deploy_on_change"), true)...)
 }
 

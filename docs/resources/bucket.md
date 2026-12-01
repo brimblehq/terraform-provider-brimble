@@ -87,5 +87,5 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-terraform import brimble_bucket.uploads 6650f1c2a9b3e40012345678
+terraform import brimble_bucket.uploads uploads
 ```

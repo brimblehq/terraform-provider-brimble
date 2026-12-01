@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 )
 
 type DatabaseUser struct {
@@ -55,4 +56,24 @@ func (c *Client) UpdateDatabaseUser(ctx context.Context, databaseID, userID stri
 
 func (c *Client) DeleteDatabaseUser(ctx context.Context, databaseID, userID string) error {
 	return c.do(ctx, http.MethodDelete, databaseUserPath(databaseID, userID), nil, nil, nil)
+}
+
+type databaseUserPage struct {
+	Data       []DatabaseUser `json:"data"`
+	TotalPages int            `json:"totalPages"`
+}
+
+func (c *Client) ListDatabaseUsers(ctx context.Context, databaseID string) ([]DatabaseUser, error) {
+	var users []DatabaseUser
+	for page := 1; ; page++ {
+		var result databaseUserPage
+		query := url.Values{"page": {strconv.Itoa(page)}, "limit": {listPageSize}}
+		if err := c.do(ctx, http.MethodGet, databaseUsersPath(databaseID), query, nil, &result); err != nil {
+			return nil, err
+		}
+		users = append(users, result.Data...)
+		if page >= result.TotalPages {
+			return users, nil
+		}
+	}
 }

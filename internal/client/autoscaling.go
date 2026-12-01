@@ -53,3 +53,9 @@ func (c *Client) UpdateAutoscalingGroup(ctx context.Context, id string, req Auto
 func (c *Client) DeleteAutoscalingGroup(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, autoscalingPath(id), nil, nil, nil)
 }
+
+func (c *Client) ListAutoscalingGroups(ctx context.Context) ([]AutoscalingGroup, error) {
+	var groups []AutoscalingGroup
+	err := c.do(ctx, http.MethodGet, "/v1/autoscaling", nil, nil, &groups)
+	return groups, err
+}

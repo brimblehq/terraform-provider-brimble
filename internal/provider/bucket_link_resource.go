@@ -37,7 +37,7 @@ func (r *bucketLinkResource) Metadata(_ context.Context, req resource.MetadataRe
 func (r *bucketLinkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		Description: "Give a service a bucket's S3 settings. Brimble writes AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_ENDPOINT_URL and AWS_S3_BUCKET into the service's production variables, so don't also manage those with brimble_env_var. Import ID: bucket_id/project_id.",
+		Description: "Give a service a bucket's S3 settings. Brimble writes AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_ENDPOINT_URL and AWS_S3_BUCKET into the service's production variables, so don't also manage those with brimble_env_var. Import ID: bucket/service, such as uploads/web.",
 		Attributes: map[string]schema.Attribute{
 			"id":         schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"bucket_id":  schema.StringAttribute{Description: "ID of the bucket.", Required: true, PlanModifiers: replace},
@@ -126,14 +126,29 @@ func (r *bucketLinkResource) Delete(ctx context.Context, req resource.DeleteRequ
 }
 
 func (r *bucketLinkResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	bucketID, projectID, ok := strings.Cut(req.ID, "/")
-	if !ok || bucketID == "" || projectID == "" {
-		resp.Diagnostics.AddError("Invalid import ID", "Use bucket_id/project_id.")
+	bucketRef, serviceRef, ok := strings.Cut(req.ID, "/")
+	if !ok || bucketRef == "" || serviceRef == "" {
+		resp.Diagnostics.AddError("Invalid import ID", "Use bucket/service, such as uploads/web.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("bucket_id"), bucketID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), projectID)...)
+	buckets, err := r.client.ListBuckets(ctx, "")
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to list buckets", err.Error())
+		return
+	}
+	bucket, err := pickOne("bucket", bucketRef, buckets, func(b client.Bucket) string { return b.ID }, func(b client.Bucket) string { return b.Name })
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the bucket", err.Error())
+		return
+	}
+	project, err := resolveProject(ctx, r.client, serviceRef)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to find the service", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), bucket.ID+"/"+project.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("bucket_id"), bucket.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), project.ID)...)
 }
 
 func (r *bucketLinkResource) refresh(ctx context.Context, model *bucketLinkModel) (bool, error) {

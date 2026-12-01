@@ -1,1 +1,1 @@
-terraform import brimble_autoscaling_group.web 6650f1c2a9b3e40012345678
+terraform import brimble_autoscaling_group.web web
