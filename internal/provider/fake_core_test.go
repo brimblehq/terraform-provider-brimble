@@ -407,6 +407,16 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reply(w, http.StatusNotFound, "Domain not found", nil)
+	case "GET /v1/regions":
+		reply(w, http.StatusOK, "ok", client.RegionCatalog{Providers: []client.RegionProvider{{Regions: []client.Region{{ID: "region-1", Name: "Frankfurt", Type: "compute", Country: "DE", Available: true}}}}})
+	case "GET /v1/storage/regions":
+		reply(w, http.StatusOK, "ok", client.StorageRegionList{Regions: []client.StorageRegion{{ID: "abj", Name: "Abuja"}}})
+	case "GET /v1/environments":
+		environments := []fakeEnvironment{}
+		for _, environment := range f.environments {
+			environments = append(environments, *environment)
+		}
+		reply(w, http.StatusOK, "ok", environments)
 	case "GET /v1/logs/:id":
 		project, ok := f.project(w, parts[2])
 		if !ok {
