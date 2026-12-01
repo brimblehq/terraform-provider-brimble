@@ -348,3 +348,11 @@ func TestRegionsReportsErrors(t *testing.T) {
 		t.Fatalf("team = %s", c.TeamID())
 	}
 }
+
+func TestAccessReportsTheKey(t *testing.T) {
+	c, _ := testServer(t, map[string]string{"GET /v1/terraform/access": `{"message":"ok","data":{"key_id":"key-1","team_id":"team-1"}}`})
+	access, err := c.Access(context.Background())
+	if err != nil || access.KeyID != "key-1" || access.TeamID != "team-1" {
+		t.Fatalf("access = %+v err = %v", access, err)
+	}
+}
