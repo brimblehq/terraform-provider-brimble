@@ -22,7 +22,7 @@ provider "brimble" {
 }
 ```
 
-The API key needs the `iac.manage` scope, plus the scopes for what you manage: `project.*`, `env.*`, `environment.*`, `storage.*`, `domain.*`, `volume.*`, `autoscaling.*`, `drain.*`, `networking.*` and `ratelimit.*`. The provider checks for `iac.manage` before planning.
+The API key needs the `iac.manage` scope, plus the scopes for what you manage: `project.*`, `env.*`, `environment.*`, `storage.*`, `domain.*`, `volume.*`, `autoscaling.*`, `drain.*`, `networking.*` and `ratelimit.*`. Services also need `log.read`, to follow deploys until they finish. Databases, database users and bucket credentials also need `env.read`, to decrypt connection strings, passwords and secrets. The provider checks for `iac.manage` before planning.
 
 `api_url` (or `BRIMBLE_API_URL`) points the provider at another Core API, such as staging.
 

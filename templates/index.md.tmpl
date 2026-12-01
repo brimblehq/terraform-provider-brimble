@@ -25,15 +25,20 @@ The key needs the `iac.manage` scope (group "Infrastructure as code") plus the s
 | Resources | Scopes |
 | --- | --- |
 | `brimble_environment` | `environment.*` |
-| `brimble_service`, `brimble_database`, `brimble_database_user`, `brimble_alert_rule`, `brimble_config_file` | `project.*` |
+| `brimble_service` | `project.*`, `log.read` |
+| `brimble_database`, `brimble_database_user` | `project.*`, `env.read` |
+| `brimble_alert_rule`, `brimble_config_file` | `project.*` |
 | `brimble_env_var` | `env.*` |
-| `brimble_bucket`, `brimble_bucket_credential`, `brimble_bucket_link` | `storage.*` |
+| `brimble_bucket`, `brimble_bucket_link` | `storage.*` |
+| `brimble_bucket_credential` | `storage.*`, `env.read` |
 | `brimble_domain` | `domain.*` |
 | `brimble_volume` | `volume.*` |
 | `brimble_autoscaling_group` | `autoscaling.*` |
 | `brimble_log_drain`, `brimble_log_drain_subscription` | `drain.*` |
 | `brimble_networking` | `networking.*` |
 | `brimble_rate_limits` | `ratelimit.*` |
+
+`log.read` lets `brimble_service` follow a deploy until it finishes. `env.read` lets the provider decrypt database connection strings, database user passwords and bucket credential secrets.
 
 `team_id` (or `BRIMBLE_TEAM_ID`) picks the workspace when the key can reach more than one.
 
