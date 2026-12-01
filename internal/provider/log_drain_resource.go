@@ -319,7 +319,7 @@ func applyDrain(model *logDrainModel, drain client.LogDrain) {
 		model.URL = optionalString(withoutRootSlash(drain.URL))
 	}
 	applyHeaderKeys(model, drain.HeaderKeys)
-	applyDrainS3(model, drain.S3)
+	applyDrainS3(model, drain)
 }
 
 func withoutRootSlash(url string) string {
@@ -346,8 +346,9 @@ func applyHeaderKeys(model *logDrainModel, keys []string) {
 	model.Headers = types.MapValueMust(types.StringType, values)
 }
 
-func applyDrainS3(model *logDrainModel, s3 *client.DrainS3) {
-	if s3 == nil {
+func applyDrainS3(model *logDrainModel, drain client.LogDrain) {
+	s3 := drain.S3
+	if drain.Type != drainS3 || s3 == nil {
 		model.S3 = nil
 		return
 	}
