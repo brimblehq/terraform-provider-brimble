@@ -64,7 +64,7 @@ func (r *alertRuleResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 		Attributes: map[string]schema.Attribute{
 			"id":         schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"project_id": schema.StringAttribute{Description: "ID of the service. Changing it replaces the rule.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
-			"name":       schema.StringAttribute{Required: true},
+			"name":       schema.StringAttribute{Description: "Name shown in notifications.", Required: true},
 			"metric": schema.StringAttribute{
 				Description: "cpu_usage_percent, memory_usage_percent, disk_usage_percent, container_restarts or response_time_p95_ms.",
 				Required:    true,
@@ -91,7 +91,7 @@ func (r *alertRuleResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Computed:    true,
 				Default:     listdefault.StaticValue(types.ListValueMust(types.StringType, nil)),
 			},
-			"enabled": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
+			"enabled": schema.BoolAttribute{Description: "Whether the rule sends notifications. Default true.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
 		},
 	}
 }

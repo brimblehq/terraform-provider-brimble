@@ -38,7 +38,7 @@ func (p *brimbleProvider) Metadata(_ context.Context, _ provider.MetadataRequest
 
 func (p *brimbleProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manage Brimble environments, services, databases, buckets, env vars and domains.",
+		Description: "Manage Brimble services, databases, storage, domains, environments and their settings.",
 		Attributes: map[string]schema.Attribute{
 			"api_key": schema.StringAttribute{
 				Description: "Brimble API key with the iac.manage scope. Defaults to BRIMBLE_API_KEY.",

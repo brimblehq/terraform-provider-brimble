@@ -1,0 +1,1 @@
+terraform import brimble_alert_rule.cpu 6650f1c2a9b3e40012345678/6650f1c2a9b3e40087654321

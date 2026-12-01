@@ -61,13 +61,13 @@ func (r *rateLimitsResource) Schema(_ context.Context, _ resource.SchemaRequest,
 		Attributes: map[string]schema.Attribute{
 			"id":         schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"project_id": schema.StringAttribute{Description: "ID of the service. Changing it replaces the settings.", Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
-			"enabled":    schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
+			"enabled":    schema.BoolAttribute{Description: "Whether the zones are enforced. Default true.", Optional: true, Computed: true, Default: booldefault.StaticBool(true)},
 			"zones": schema.ListNestedAttribute{
 				Description: "Zones, each counting requests by key.",
 				Optional:    true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"name":        schema.StringAttribute{Required: true},
+						"name":        schema.StringAttribute{Description: "Name of the zone.", Required: true},
 						"key":         schema.StringAttribute{Description: "What requests are counted by, such as ip.src or {http.request.header.X-API-Key}.", Required: true},
 						"window":      schema.StringAttribute{Description: "Period such as 60s or 1m. Brimble accepts the periods its plan allows.", Required: true},
 						"events":      schema.Int64Attribute{Description: "Requests allowed per window, 1 or more.", Required: true},

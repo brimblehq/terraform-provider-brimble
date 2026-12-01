@@ -85,18 +85,18 @@ func itemsSchema(description string, attributes map[string]schema.Attribute) sch
 	return schema.Schema{
 		Description: description,
 		Attributes: map[string]schema.Attribute{
-			"items": schema.ListNestedAttribute{Computed: true, NestedObject: schema.NestedAttributeObject{Attributes: attributes}},
+			"items": schema.ListNestedAttribute{Description: "One entry per item.", Computed: true, NestedObject: schema.NestedAttributeObject{Attributes: attributes}},
 		},
 	}
 }
 
 func (d *regionsDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = itemsSchema("Regions services and databases can run in.", map[string]schema.Attribute{
-		"id":        schema.StringAttribute{Computed: true},
-		"name":      schema.StringAttribute{Computed: true},
-		"type":      schema.StringAttribute{Computed: true},
-		"country":   schema.StringAttribute{Computed: true},
-		"available": schema.BoolAttribute{Computed: true},
+		"id":        schema.StringAttribute{Description: "ID to use as a region attribute.", Computed: true},
+		"name":      schema.StringAttribute{Description: "Name of the region.", Computed: true},
+		"type":      schema.StringAttribute{Description: "What the region hosts: web, database or sandbox.", Computed: true},
+		"country":   schema.StringAttribute{Description: "Country the region is in.", Computed: true},
+		"available": schema.BoolAttribute{Description: "Whether new services can be created in the region.", Computed: true},
 	})
 }
 
@@ -121,9 +121,9 @@ func (d *regionsDataSource) Read(ctx context.Context, _ datasource.ReadRequest, 
 
 func (d *storageRegionsDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = itemsSchema("Regions buckets can be created in.", map[string]schema.Attribute{
-		"id":            schema.StringAttribute{Computed: true},
-		"name":          schema.StringAttribute{Computed: true},
-		"public_access": schema.BoolAttribute{Computed: true},
+		"id":            schema.StringAttribute{Description: "ID to use as brimble_bucket.region.", Computed: true},
+		"name":          schema.StringAttribute{Description: "Name of the region.", Computed: true},
+		"public_access": schema.BoolAttribute{Description: "Whether buckets in the region can be public.", Computed: true},
 	})
 }
 
@@ -146,9 +146,9 @@ func (d *storageRegionsDataSource) Read(ctx context.Context, _ datasource.ReadRe
 
 func (d *databaseEnginesDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = itemsSchema("Database engines and versions brimble_database accepts.", map[string]schema.Attribute{
-		"id":      schema.StringAttribute{Computed: true},
-		"engine":  schema.StringAttribute{Computed: true},
-		"version": schema.StringAttribute{Computed: true},
+		"id":      schema.StringAttribute{Description: "ID of the engine image.", Computed: true},
+		"engine":  schema.StringAttribute{Description: "Value for brimble_database.engine, such as postgresql.", Computed: true},
+		"version": schema.StringAttribute{Description: "Value for brimble_database.version.", Computed: true},
 	})
 }
 

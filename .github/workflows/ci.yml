@@ -20,6 +20,10 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Vet
         run: go vet ./...
+      - name: Docs are current
+        run: |
+          go tool tfplugindocs generate --provider-name brimble
+          git diff --exit-code docs/
       - name: Test
         run: go test ./internal/... -coverprofile=coverage.out
       - name: Require full coverage
