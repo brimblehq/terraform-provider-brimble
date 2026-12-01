@@ -86,4 +86,6 @@ CI fails when `docs/` is out of date.
 
 ### Release
 
+Set up signing once with `./scripts/release-signing-key.sh <email>`: it creates the GPG key, keeps its passphrase in your macOS Keychain, sets the `GPG_PRIVATE_KEY` and `PASSPHRASE` secrets with `gh`, and copies the public key for the Registry.
+
 Push a tag such as `v0.1.0` from `main`. The Release workflow builds every platform with GoReleaser, signs the checksums with the GPG key in the `GPG_PRIVATE_KEY` and `PASSPHRASE` secrets, and publishes a GitHub release. The Terraform Registry picks it up from there. Add the version to `CHANGELOG.md` first.
