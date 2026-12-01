@@ -51,3 +51,16 @@ func TestProviderReadsTheEnvironment(t *testing.T) {
 		}},
 	})
 }
+
+func TestProviderReportsAnUnreachableAPI(t *testing.T) {
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{{
+			Config: `provider "brimble" {
+  api_url = "http://127.0.0.1:1"
+  api_key = "key-1"
+}` + environmentConfig,
+			ExpectError: regexp.MustCompile("Unable to reach Brimble"),
+		}},
+	})
+}

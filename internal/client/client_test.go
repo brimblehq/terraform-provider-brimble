@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -813,6 +814,54 @@ func TestWaitForDeployKeepsPollingWhileRunning(t *testing.T) {
 
 	if err := New(server.URL, "key", "", "test").WaitForDeploy(context.Background(), "p1", "l1"); err != nil || calls != 2 {
 		t.Fatalf("calls = %d err = %v", calls, err)
+	}
+}
+
+func TestWaitingSurvivesTransientErrors(t *testing.T) {
+	fastPolling(t, time.Millisecond)
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls%2 == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/v1/logs/") {
+			_, _ = w.Write([]byte(`{"message":"ok","data":{"logs":[{"id":"l1","status":"ACTIVE"}]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"message":"ok","data":{"id":"db1","provisionProgress":{"phase":"ready"}}}`))
+	}))
+	t.Cleanup(server.Close)
+	c := New(server.URL, "key", "", "test")
+
+	if err := c.WaitForDeploy(context.Background(), "p1", "l1"); err != nil || calls != 2 {
+		t.Fatalf("deploy: calls = %d, err = %v", calls, err)
+	}
+	if err := c.WaitForDatabase(context.Background(), "db1"); err != nil || calls != 4 {
+		t.Fatalf("database: calls = %d, err = %v", calls, err)
+	}
+}
+
+func TestTransientAndUnauthorizedErrors(t *testing.T) {
+	cases := []struct {
+		name         string
+		err          error
+		transient    bool
+		unauthorized bool
+	}{
+		{"server error", &APIError{Status: http.StatusBadGateway}, true, false},
+		{"rate limited", &APIError{Status: http.StatusTooManyRequests}, true, false},
+		{"transport", &url.Error{Op: "Get", URL: "https://core", Err: errors.New("connection reset by peer")}, true, false},
+		{"forbidden", &APIError{Status: http.StatusForbidden}, false, true},
+		{"unauthorized", &APIError{Status: http.StatusUnauthorized}, false, true},
+		{"not found", &APIError{Status: http.StatusNotFound}, false, false},
+		{"other", errors.New("decode failed"), false, false},
+	}
+	for _, c := range cases {
+		if isTransient(c.err) != c.transient || IsUnauthorized(c.err) != c.unauthorized {
+			t.Errorf("%s: transient = %v, unauthorized = %v", c.name, isTransient(c.err), IsUnauthorized(c.err))
+		}
 	}
 }
 

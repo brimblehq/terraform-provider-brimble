@@ -30,6 +30,9 @@ func outcomeOf(status string) deployOutcome {
 func (c *Client) WaitForDeploy(ctx context.Context, projectID, logID string) error {
 	return poll(ctx, func() (bool, error) {
 		logs, err := c.ListDeployLogs(ctx, projectID)
+		if isTransient(err) {
+			return false, nil
+		}
 		if err != nil {
 			return false, err
 		}
@@ -50,6 +53,9 @@ func (c *Client) WaitForDeploy(ctx context.Context, projectID, logID string) err
 func (c *Client) WaitForDatabase(ctx context.Context, id string) error {
 	return poll(ctx, func() (bool, error) {
 		project, err := c.GetProject(ctx, id)
+		if isTransient(err) {
+			return false, nil
+		}
 		if err != nil {
 			return false, err
 		}

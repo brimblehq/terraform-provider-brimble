@@ -77,8 +77,13 @@ func (p *brimbleProvider) Configure(ctx context.Context, req provider.ConfigureR
 	teamID := configOrEnv(config.TeamID, "BRIMBLE_TEAM_ID", "")
 
 	c := client.New(apiURL, apiKey, teamID, p.version)
-	if _, err := c.Access(ctx); err != nil {
+	_, err := c.Access(ctx)
+	if client.IsUnauthorized(err) {
 		resp.Diagnostics.AddError("API key can't run infrastructure as code", "Brimble refused the key: "+err.Error()+". The key needs the iac.manage scope.")
+		return
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to reach Brimble", err.Error())
 		return
 	}
 	resp.ResourceData = c

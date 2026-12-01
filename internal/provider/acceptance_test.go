@@ -92,13 +92,13 @@ func TestAcceptanceStack(t *testing.T) {
 				PlanOnly: true,
 			},
 			{
-				Config: acceptanceConfig(suffix, "nginx -g 'daemon off; worker_processes 2;'", "0.2", "false"),
+				Config: acceptanceConfig(suffix, "nginx -q -g 'daemon off;'", "0.2", "false"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("brimble_service.web", plancheck.ResourceActionUpdate)},
 				},
 			},
 			{
-				Config: acceptanceConfig(suffix, "nginx -g 'daemon off; worker_processes 2;'", "0.5", "true"),
+				Config: acceptanceConfig(suffix, "nginx -q -g 'daemon off;'", "0.5", "true"),
 				Check:  resource.TestCheckResourceAttr("brimble_service.web", "cpu", "0.5"),
 			},
 			{
