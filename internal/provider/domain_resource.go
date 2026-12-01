@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -89,7 +90,9 @@ func (r *domainResource) Create(ctx context.Context, req resource.CreateRequest,
 		resp.Diagnostics.AddError("Unable to read domain", err.Error())
 		return
 	}
-	plan.DNSRecords = dnsRecords(domain.Settings.Records)
+	records, diags := dnsRecords(ctx, domain.Settings.Records)
+	resp.Diagnostics.Append(diags...)
+	plan.DNSRecords = records
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -113,7 +116,9 @@ func (r *domainResource) Read(ctx context.Context, req resource.ReadRequest, res
 	if domain.Project != nil {
 		state.ProjectID = types.StringValue(domain.Project.ID)
 	}
-	state.DNSRecords = dnsRecords(domain.Settings.Records)
+	records, diags := dnsRecords(ctx, domain.Settings.Records)
+	resp.Diagnostics.Append(diags...)
+	state.DNSRecords = records
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
@@ -138,14 +143,16 @@ func (r *domainResource) ImportState(ctx context.Context, req resource.ImportSta
 	resource.ImportStatePassthroughID(ctx, path.Root("name"), req, resp)
 }
 
-func dnsRecords(records []client.DNSRecord) types.List {
-	values := make([]attr.Value, 0, len(records))
+type dnsRecordModel struct {
+	Type  string `tfsdk:"type"`
+	Name  string `tfsdk:"name"`
+	Value string `tfsdk:"value"`
+}
+
+func dnsRecords(ctx context.Context, records []client.DNSRecord) (types.List, diag.Diagnostics) {
+	models := make([]dnsRecordModel, 0, len(records))
 	for _, record := range records {
-		values = append(values, types.ObjectValueMust(dnsRecordType.AttrTypes, map[string]attr.Value{
-			"type":  types.StringValue(record.Type),
-			"name":  types.StringValue(record.Name),
-			"value": types.StringValue(record.Value),
-		}))
+		models = append(models, dnsRecordModel{Type: record.Type, Name: record.Name, Value: record.Value})
 	}
-	return types.ListValueMust(dnsRecordType, values)
+	return types.ListValueFrom(ctx, dnsRecordType, models)
 }

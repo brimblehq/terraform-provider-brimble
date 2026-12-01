@@ -1,9 +1,9 @@
 package provider
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -50,20 +50,21 @@ resource "brimble_config_file" "nginx" {
 }`
 }
 
-func firstNetworking(core *fakeCore) *client.NetworkSettings {
+func serviceNetworking(core *fakeCore, state *terraform.State) (client.NetworkSettings, error) {
 	core.mu.Lock()
 	defer core.mu.Unlock()
-	for _, settings := range core.networking {
-		return settings
+	settings, ok := core.networking[state.RootModule().Resources["brimble_service.api"].Primary.ID]
+	if !ok {
+		return client.NetworkSettings{}, fmt.Errorf("the service has no networking settings")
 	}
-	return nil
+	return *settings, nil
 }
 
 func TestNetworkingLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(networking(`  hsts = true`)),
@@ -108,10 +109,13 @@ func TestNetworkingLifecycle(t *testing.T) {
 			},
 			{
 				Config: core.config(imageService("")),
-				Check: func(*terraform.State) error {
-					settings := firstNetworking(core)
+				Check: func(state *terraform.State) error {
+					settings, err := serviceNetworking(core, state)
+					if err != nil {
+						return err
+					}
 					if settings.ResponseRules.HSTSEnabled || settings.ResponseRules.XFrameOptions != "DENY" || settings.Cache.BypassCache || !settings.Cache.PurgeOnDeploy {
-						t.Errorf("defaults not restored: %+v", settings)
+						return fmt.Errorf("defaults not restored: %+v", settings)
 					}
 					return nil
 				},
@@ -124,7 +128,7 @@ func TestNetworkingResetKeepsWordPressProtection(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(imageService(""))},
 			{
@@ -140,9 +144,13 @@ func TestNetworkingResetKeepsWordPressProtection(t *testing.T) {
 			},
 			{
 				Config: core.config(imageService("")),
-				Check: func(*terraform.State) error {
-					if !firstNetworking(core).Firewall.WordpressProtection {
-						t.Errorf("WordPress protection not restored")
+				Check: func(state *terraform.State) error {
+					settings, err := serviceNetworking(core, state)
+					if err != nil {
+						return err
+					}
+					if !settings.Firewall.WordpressProtection {
+						return fmt.Errorf("WordPress protection not restored")
 					}
 					return nil
 				},
@@ -156,7 +164,7 @@ func TestNetworkingValidationAndErrors(t *testing.T) {
 	config := core.config(networking(""))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(networking(`  x_frame_options = "ALLOW"`)), ExpectError: regexp.MustCompile("Unknown value")},
 			{Config: core.config(networking(`  x_content_type_options = "sniff"`)), ExpectError: regexp.MustCompile("Unknown value")},
@@ -185,10 +193,10 @@ func TestNetworkingValidationAndErrors(t *testing.T) {
 			{
 				PreConfig:   func() { core.projectStatusAfterNetworkRead = http.StatusInternalServerError },
 				Config:      core.config(imageService("")),
-				ExpectError: regexp.MustCompile("Unable to read service"),
+				ExpectError: regexp.MustCompile("Unable to read the service to reset networking"),
 			},
 			{
-				PreConfig:   func() { core.failNext["PATCH /v1/networking/:id"] = 1 },
+				PreConfig:   func() { core.fail("PATCH /v1/networking/:id") },
 				Config:      core.config(imageService("")),
 				ExpectError: regexp.MustCompile("Unable to reset networking settings"),
 			},
@@ -207,14 +215,14 @@ func TestNetworkingOnADeletedService(t *testing.T) {
 	config := core.config(networking(""))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: config},
 			{
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.projects = map[string]*fakeProject{}
+					clear(core.projects)
 				},
 				Config:             config,
 				PlanOnly:           true,
@@ -228,7 +236,7 @@ func TestRateLimitsLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(rateLimits(loginZone)),
@@ -270,7 +278,7 @@ func TestRateLimitsLifecycle(t *testing.T) {
 					defer core.mu.Unlock()
 					for _, limits := range core.rateLimits {
 						if len(limits.Zones) != 0 || !limits.Enabled {
-							t.Errorf("rate limits not cleared: %+v", limits)
+							return fmt.Errorf("rate limits not cleared: %+v", limits)
 						}
 					}
 					return nil
@@ -297,10 +305,10 @@ func TestRateLimitsValidationAndErrors(t *testing.T) {
 		{"Invalid prefix", zone("ipv4_prefix = 32", "ipv4_prefix = 40")},
 		{"Invalid prefix", zone("ipv4_prefix = 32", "ipv6_prefix = 200")},
 	}
-	for index, c := range cases {
-		t.Run(strconv.Itoa(index), func(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.message, func(t *testing.T) {
 			resource.UnitTest(t, resource.TestCase{
-				ProtoV6ProviderFactories: core.providers(),
+				ProtoV6ProviderFactories: providerFactories(),
 				Steps:                    []resource.TestStep{{Config: core.config(c.config), ExpectError: regexp.MustCompile(c.message)}},
 			})
 		})
@@ -308,7 +316,7 @@ func TestRateLimitsValidationAndErrors(t *testing.T) {
 
 	config := core.config(rateLimits(loginZone))
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.noRateLimitPlan = true },
@@ -342,7 +350,7 @@ func TestRateLimitsValidationAndErrors(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.projects = map[string]*fakeProject{}
+					clear(core.projects)
 				},
 				Config:             config,
 				PlanOnly:           true,
@@ -356,7 +364,7 @@ func TestConfigFileLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(configFile(`  content = "worker_processes 1;"`)),
@@ -392,7 +400,7 @@ func TestConfigFileLifecycle(t *testing.T) {
 					core.mu.Lock()
 					defer core.mu.Unlock()
 					for _, file := range core.configFiles {
-						file.file.Content = "changed"
+						file.Content = "changed"
 					}
 				},
 				Config: core.config(strings.Replace(configFile(`
@@ -405,7 +413,7 @@ func TestConfigFileLifecycle(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.configFiles = map[string]*fakeConfigFile{}
+					clear(core.configFiles)
 				},
 				Config:             core.config(configFile(`  content = "x"`)),
 				PlanOnly:           true,
@@ -419,10 +427,10 @@ func TestConfigFileWithPathKnownAtApply(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config: core.config(strings.Replace(configFile(`  content = "x"`), `"/etc/nginx/nginx.conf"`, `"/etc/${brimble_service.api.id}.conf"`, 1)),
-			Check:  resource.TestCheckResourceAttrSet("brimble_config_file.nginx", "mount_path"),
+			Check:  resource.TestMatchResourceAttr("brimble_config_file.nginx", "mount_path", regexp.MustCompile(`^/etc/prj\d+\.conf$`)),
 		}},
 	})
 }
@@ -440,10 +448,10 @@ func TestConfigFileValidationAndErrors(t *testing.T) {
 		{"Invalid mount path", strings.Replace(configFile(`  content = "x"`), "/etc/nginx/nginx.conf", "/etc//nginx.conf", 1)},
 		{"Invalid mount path", strings.Replace(configFile(`  content = "x"`), "/etc/nginx/nginx.conf", "etc/nginx.conf", 1)},
 	}
-	for index, c := range cases {
-		t.Run(strconv.Itoa(index), func(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.message, func(t *testing.T) {
 			resource.UnitTest(t, resource.TestCase{
-				ProtoV6ProviderFactories: core.providers(),
+				ProtoV6ProviderFactories: providerFactories(),
 				Steps:                    []resource.TestStep{{Config: core.config(c.config), ExpectError: regexp.MustCompile(c.message)}},
 			})
 		})
@@ -451,7 +459,7 @@ func TestConfigFileValidationAndErrors(t *testing.T) {
 
 	config := core.config(configFile(`  content = "x"`))
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/projects/:id/config-files") },

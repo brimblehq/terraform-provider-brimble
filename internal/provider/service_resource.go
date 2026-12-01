@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/float64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -31,6 +33,8 @@ const (
 	defaultMemory     = 0.5
 	defaultStorage    = 0.5
 	defaultType       = "web"
+	webServiceType    = "web-service"
+	staticType        = "static"
 	gitDocker         = "DOCKER"
 	dockerFramework   = "docker"
 	portEnv           = "PORT"
@@ -120,20 +124,21 @@ func newServiceResource() resource.Resource {
 	return &serviceResource{}
 }
 
+var (
+	serviceTypes = []string{defaultType, "worker", staticType, "mcp"}
+	gitProviders = []string{"GITHUB", "GITLAB", "BITBUCKET", "ORIGIN"}
+)
+
 func coreServiceType(name string) string {
-	switch name {
-	case "web":
-		return "web-service"
-	case "worker", "static", "mcp":
-		return name
-	default:
-		return ""
+	if name == defaultType {
+		return webServiceType
 	}
+	return name
 }
 
 func serviceTypeName(coreType string) string {
-	if coreType == "web-service" {
-		return "web"
+	if coreType == webServiceType {
+		return defaultType
 	}
 	return coreType
 }
@@ -209,10 +214,15 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 					"installation_id": schema.StringAttribute{Description: "Git app installation ID, needed for GitHub and Origin.", Optional: true, PlanModifiers: replace},
 				},
 			},
-			"cpu":               optionalComputedFloat("vCPUs."),
-			"memory":            optionalComputedFloat("Memory in GB."),
-			"disk":              optionalComputedFloat("Ephemeral disk in GB."),
-			"port":              schema.Int64Attribute{Description: "Port the app listens on, stored as the PORT environment variable.", Optional: true},
+			"cpu":    optionalComputedFloat("vCPUs."),
+			"memory": optionalComputedFloat("Memory in GB."),
+			"disk":   optionalComputedFloat("Ephemeral disk in GB."),
+			"port": schema.Int64Attribute{
+				Description:   "Port the app listens on, stored as the PORT environment variable. Leaving it out keeps the current port.",
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+			},
 			"root_directory":    optionalComputedString("Folder of the repository to build."),
 			"install_command":   optionalComputedString("Install command."),
 			"build_command":     optionalComputedString("Build command."),
@@ -300,6 +310,9 @@ func (r *serviceResource) ValidateConfig(ctx context.Context, req resource.Valid
 	if hasImage == hasRepository {
 		resp.Diagnostics.AddAttributeError(path.Root("image"), "Choose one source", "Set either image or repository.")
 	}
+	if config.Repository != nil && !config.Repository.Git.IsUnknown() && !slices.Contains(gitProviders, config.Repository.Git.ValueString()) {
+		resp.Diagnostics.AddAttributeError(path.Root("repository").AtName("git"), "Unknown git provider", "git must be one of "+strings.Join(gitProviders, ", ")+".")
+	}
 	if config.RegistryCredentials != nil && !hasImage {
 		resp.Diagnostics.AddAttributeError(path.Root("registry_credentials"), "Registry credentials need an image", "registry_credentials only applies to image services.")
 	}
@@ -312,20 +325,20 @@ func (r *serviceResource) ValidateConfig(ctx context.Context, req resource.Valid
 	if config.PersistentDisk != nil {
 		validateMountPath(config.PersistentDisk.MountPath, path.Root("persistent_disk").AtName("mount_path"), resp)
 		if size := config.PersistentDisk.Size.ValueInt64(); !config.PersistentDisk.Size.IsUnknown() && (size < minDiskSize || size > maxDiskSize) {
-			resp.Diagnostics.AddAttributeError(path.Root("persistent_disk").AtName("size"), "Invalid disk size", "size must be between 10 and 150 GB.")
+			resp.Diagnostics.AddAttributeError(path.Root("persistent_disk").AtName("size"), "Invalid disk size", fmt.Sprintf("size must be between %d and %d GB.", minDiskSize, maxDiskSize))
 		}
 	}
 	if !config.Password.IsNull() && !config.Password.IsUnknown() && len(config.Password.ValueString()) < minPasswordLength {
-		resp.Diagnostics.AddAttributeError(path.Root("password"), "Password too short", "password must be at least 6 characters.")
+		resp.Diagnostics.AddAttributeError(path.Root("password"), "Password too short", fmt.Sprintf("password must be at least %d characters.", minPasswordLength))
 	}
 	if config.Type.IsNull() || config.Type.IsUnknown() {
 		return
 	}
-	if config.Type.ValueString() == "static" && config.CrossEnvironment.ValueBool() {
+	if config.Type.ValueString() == staticType && config.CrossEnvironment.ValueBool() {
 		resp.Diagnostics.AddAttributeError(path.Root("cross_environment_access"), "Static sites have no private address", "cross_environment_access only applies to services that run.")
 	}
-	if coreServiceType(config.Type.ValueString()) == "" {
-		resp.Diagnostics.AddAttributeError(path.Root("type"), "Unknown service type", "type must be web, worker, static or mcp.")
+	if !slices.Contains(serviceTypes, config.Type.ValueString()) {
+		resp.Diagnostics.AddAttributeError(path.Root("type"), "Unknown service type", "type must be one of "+strings.Join(serviceTypes, ", ")+".")
 	}
 }
 
@@ -351,7 +364,7 @@ func (r *serviceResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		resp.Diagnostics.AddAttributeError(path.Root("volume"), "Detach the current volume first", "Remove the volume or persistent_disk block and apply, then add the new one.")
 	case state.Volume != nil && plan.Volume != nil && !plan.Volume.ID.IsUnknown() && !plan.Volume.ID.Equal(state.Volume.ID):
 		resp.Diagnostics.AddAttributeError(path.Root("volume").AtName("id"), "Detach the current volume first", "Remove the volume block and apply, then add the new one.")
-	case state.PersistentDisk != nil && plan.PersistentDisk != nil && plan.PersistentDisk.Size.ValueInt64() < state.PersistentDisk.Size.ValueInt64():
+	case state.PersistentDisk != nil && plan.PersistentDisk != nil && !plan.PersistentDisk.Size.IsUnknown() && plan.PersistentDisk.Size.ValueInt64() < state.PersistentDisk.Size.ValueInt64():
 		resp.Diagnostics.AddAttributeError(path.Root("persistent_disk").AtName("size"), "Disks can't shrink", fmt.Sprintf("The disk is %d GB. Choose that size or more.", state.PersistentDisk.Size.ValueInt64()))
 	}
 }
@@ -385,21 +398,14 @@ func (r *serviceResource) Create(ctx context.Context, req resource.CreateRequest
 		resp.Diagnostics.AddError("Service deploy failed", err.Error())
 		return
 	}
-	if !plan.AlertingEnabled.IsUnknown() && !plan.AlertingEnabled.ValueBool() {
-		if err := r.client.SetAlerting(ctx, created.ID, false); err != nil {
-			resp.Diagnostics.AddError("Unable to turn off alerting", err.Error())
-			return
-		}
-	}
 	resp.Diagnostics.Append(r.applySwitches(ctx, created.ID, plan, switchDefaults())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	requested := plan.Type.ValueString()
-	_, diags := r.refresh(ctx, &plan)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
+	if err := r.refresh(ctx, &plan); err != nil {
+		resp.Diagnostics.AddError("Unable to read service", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -415,13 +421,13 @@ func (r *serviceResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 
-	found, diags := r.refresh(ctx, &state)
-	if !found {
+	err := r.refresh(ctx, &state)
+	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read service", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
@@ -446,12 +452,6 @@ func (r *serviceResource) Update(ctx context.Context, req resource.UpdateRequest
 			return
 		}
 	}
-	if enabled := changedBool(plan.AlertingEnabled, state.AlertingEnabled); enabled != nil {
-		if err := r.client.SetAlerting(ctx, state.ID.ValueString(), *enabled); err != nil {
-			resp.Diagnostics.AddError("Unable to change alerting", err.Error())
-			return
-		}
-	}
 	resp.Diagnostics.Append(r.applySwitches(ctx, state.ID.ValueString(), plan, state)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -462,10 +462,8 @@ func (r *serviceResource) Update(ctx context.Context, req resource.UpdateRequest
 			return
 		}
 	}
-	plan.ID = state.ID
-	_, diags := r.refresh(ctx, &plan)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
+	if err := r.refresh(ctx, &plan); err != nil {
+		resp.Diagnostics.AddError("Unable to read service", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -502,20 +500,14 @@ func (r *serviceResource) waitForDeploy(ctx context.Context, projectID, logID st
 	return r.client.WaitForDeploy(waitCtx, projectID, logID)
 }
 
-func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) (bool, diag.Diagnostics) {
-	var diags diag.Diagnostics
+func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) error {
 	project, err := r.client.GetProject(ctx, model.ID.ValueString())
-	if client.IsNotFound(err) {
-		return false, diags
-	}
 	if err != nil {
-		diags.AddError("Unable to read service", err.Error())
-		return true, diags
+		return err
 	}
 	settings, err := r.client.GetSettings(ctx, model.ID.ValueString())
 	if err != nil {
-		diags.AddError("Unable to read service settings", err.Error())
-		return true, diags
+		return fmt.Errorf("read settings: %w", err)
 	}
 
 	model.Name = types.StringValue(settings.Name)
@@ -561,6 +553,13 @@ func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) (boo
 	if settings.Image != "" {
 		model.Image = types.StringValue(settings.Image)
 	}
+	if model.Repository == nil && project.Repo != nil && project.Repo.Git != gitDocker {
+		model.Repository = &repositoryModel{
+			Git:            types.StringValue(project.Repo.Git),
+			Name:           types.StringValue(project.Repo.Name),
+			InstallationID: optionalString(project.Repo.InstallationID.String()),
+		}
+	}
 	if model.Repository != nil {
 		model.Repository.Branch = types.StringValue(settings.Branch)
 	}
@@ -572,11 +571,12 @@ func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) (boo
 			Command:    optionalString(settings.CronCommand),
 		}
 	}
-	return true, diags
+	return nil
 }
 
 func switchDefaults() serviceModel {
 	return serviceModel{
+		AlertingEnabled:    types.BoolValue(true),
 		Maintenance:        types.BoolValue(false),
 		PreviewDeployments: types.BoolValue(false),
 		CrossEnvironment:   types.BoolValue(false),
@@ -587,6 +587,12 @@ func switchDefaults() serviceModel {
 
 func (r *serviceResource) applySwitches(ctx context.Context, projectID string, plan, state serviceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
+	if on := changedBool(plan.AlertingEnabled, state.AlertingEnabled); on != nil {
+		if err := r.client.SetAlerting(ctx, projectID, *on); err != nil {
+			diags.AddError("Unable to change alerting", err.Error())
+			return diags
+		}
+	}
 	if on := changedBool(plan.Maintenance, state.Maintenance); on != nil {
 		if err := r.client.SetMaintenance(ctx, projectID, *on); err != nil {
 			diags.AddError("Unable to change maintenance mode", err.Error())
@@ -649,24 +655,17 @@ func imageTag(image string) string {
 }
 
 func floatOr(value types.Float64, fallback float64) float64 {
-	if value.IsNull() || value.IsUnknown() {
+	if value.IsUnknown() {
 		return fallback
 	}
 	return value.ValueFloat64()
 }
 
 func knownString(value types.String) *string {
-	if value.IsNull() || value.IsUnknown() {
+	if value.IsUnknown() {
 		return nil
 	}
 	return value.ValueStringPointer()
-}
-
-func knownBool(value types.Bool) *bool {
-	if value.IsNull() || value.IsUnknown() {
-		return nil
-	}
-	return value.ValueBoolPointer()
 }
 
 func stringList(value types.List) []string {
@@ -702,7 +701,9 @@ func createProjectRequest(plan serviceModel) client.CreateProjectRequest {
 		Dockerfile:      knownString(plan.Dockerfile),
 		HealthCheckPath: knownString(plan.HealthCheckPath),
 		WatchPaths:      stringList(plan.WatchPaths),
-		Public:          knownBool(plan.Public),
+	}
+	if !plan.Public.IsUnknown() {
+		req.Public = plan.Public.ValueBoolPointer()
 	}
 	if plan.Volume != nil {
 		req.VolumeID = plan.Volume.ID.ValueString()
@@ -713,7 +714,7 @@ func createProjectRequest(plan serviceModel) client.CreateProjectRequest {
 		req.MountPath = plan.PersistentDisk.MountPath.ValueString()
 	}
 	req.AutoscalingGroup = plan.AutoscalingGroupID.ValueString()
-	if !plan.Port.IsNull() {
+	if !plan.Port.IsUnknown() && !plan.Port.IsNull() {
 		req.Environments = []client.NamedValue{{Name: portEnv, Value: strconv.FormatInt(plan.Port.ValueInt64(), 10)}}
 	}
 	if plan.Cron != nil {
@@ -724,7 +725,7 @@ func createProjectRequest(plan serviceModel) client.CreateProjectRequest {
 		req.CronCommand = knownString(plan.Cron.Command)
 	}
 	if plan.Repository != nil {
-		git := strings.ToUpper(plan.Repository.Git.ValueString())
+		git := plan.Repository.Git.ValueString()
 		req.Git = git
 		req.InstallationID = plan.Repository.InstallationID.ValueString()
 		req.Repo = client.Repository{Name: plan.Repository.Name.ValueString(), Branch: plan.Repository.Branch.ValueString(), Git: git, InstallationID: req.InstallationID}
@@ -741,14 +742,14 @@ func createProjectRequest(plan serviceModel) client.CreateProjectRequest {
 }
 
 func changedString(plan, state types.String) *string {
-	if plan.IsUnknown() || plan.IsNull() || plan.Equal(state) {
+	if plan.Equal(state) {
 		return nil
 	}
 	return plan.ValueStringPointer()
 }
 
 func changedBool(plan, state types.Bool) *bool {
-	if plan.IsUnknown() || plan.IsNull() || plan.Equal(state) {
+	if plan.IsUnknown() || plan.Equal(state) {
 		return nil
 	}
 	return plan.ValueBoolPointer()
@@ -776,7 +777,7 @@ func settingsUpdate(plan, state serviceModel) client.UpdateSettingsRequest {
 		serviceType := coreServiceType(plan.Type.ValueString())
 		update.ServiceType = &serviceType
 	}
-	if !plan.Port.IsNull() && !plan.Port.Equal(state.Port) {
+	if !plan.Port.Equal(state.Port) {
 		update.Port = plan.Port.ValueInt64Pointer()
 	}
 	if !plan.WatchPaths.IsUnknown() && !plan.WatchPaths.Equal(state.WatchPaths) {
@@ -784,9 +785,9 @@ func settingsUpdate(plan, state serviceModel) client.UpdateSettingsRequest {
 	}
 	if !plan.Region.Equal(state.Region) || !plan.CPU.Equal(state.CPU) || !plan.Memory.Equal(state.Memory) || !plan.Disk.Equal(state.Disk) {
 		update.Configurations = &client.Compute{
-			CPU:     floatOr(plan.CPU, state.CPU.ValueFloat64()),
-			Memory:  floatOr(plan.Memory, state.Memory.ValueFloat64()),
-			Storage: floatOr(plan.Disk, state.Disk.ValueFloat64()),
+			CPU:     plan.CPU.ValueFloat64(),
+			Memory:  plan.Memory.ValueFloat64(),
+			Storage: plan.Disk.ValueFloat64(),
 			Region:  plan.Region.ValueString(),
 		}
 	}
@@ -798,7 +799,8 @@ func settingsUpdate(plan, state serviceModel) client.UpdateSettingsRequest {
 		update.CronEnabled = &enabled
 		update.CronExpression = plan.Cron.Expression.ValueStringPointer()
 		update.CronTimezone = plan.Cron.Timezone.ValueStringPointer()
-		update.CronCommand = knownString(plan.Cron.Command)
+		command := plan.Cron.Command.ValueString()
+		update.CronCommand = &command
 	}
 	if plan.Cron == nil && state.Cron != nil {
 		disabled := false

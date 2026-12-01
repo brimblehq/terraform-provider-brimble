@@ -41,9 +41,19 @@ func databaseValue(core *fakeCore, name string) string {
 
 func TestDatabaseLifecycle(t *testing.T) {
 	core := newFakeCore(t)
+	tuned := func(tls, pgbouncer string) string {
+		return core.config(postgres(`
+  cpu           = 1
+  memory        = 2
+  disk          = 20
+  start_command = "-c shared_buffers=512MB"
+  password      = "a-new-password"
+  tls           = ` + tls + `
+  pgbouncer     = ` + pgbouncer))
+	}
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(postgres(`  allowed_ips = ["10.0.0.0/8"]`)),
@@ -61,14 +71,7 @@ func TestDatabaseLifecycle(t *testing.T) {
 				),
 			},
 			{
-				Config: core.config(postgres(`
-  cpu           = 1
-  memory        = 2
-  disk          = 20
-  start_command = "-c shared_buffers=512MB"
-  password      = "a-new-password"
-  tls           = true
-  pgbouncer     = true`)),
+				Config: tuned("true", "true"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("brimble_database.db", "disk", "20"),
 					resource.TestCheckResourceAttr("brimble_database.db", "tls", "true"),
@@ -77,25 +80,11 @@ func TestDatabaseLifecycle(t *testing.T) {
 				),
 			},
 			{
-				Config: core.config(postgres(`
-  cpu           = 1
-  memory        = 2
-  disk          = 20
-  start_command = "-c shared_buffers=512MB"
-  password      = "a-new-password"
-  tls           = false
-  pgbouncer     = true`)),
+				Config:      tuned("false", "true"),
 				ExpectError: regexp.MustCompile("TLS can't be turned off"),
 			},
 			{
-				Config: core.config(postgres(`
-  cpu           = 1
-  memory        = 2
-  disk          = 20
-  start_command = "-c shared_buffers=512MB"
-  password      = "a-new-password"
-  tls           = true
-  pgbouncer     = false`)),
+				Config:      tuned("true", "false"),
 				ExpectError: regexp.MustCompile("PgBouncer can't be turned off"),
 			},
 			{
@@ -112,7 +101,7 @@ func TestDatabaseUsesGivenValuesAndReplacesOnEngineChange(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(postgres(`
@@ -140,7 +129,7 @@ func TestDatabaseUsesGivenValuesAndReplacesOnEngineChange(t *testing.T) {
 func TestDatabaseUnknownEngineAndFailedProvisioning(t *testing.T) {
 	core := newFakeCore(t)
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config:      core.config(strings.Replace(postgres(""), `version        = "17"`, `version        = "9"`, 1)),
 			ExpectError: regexp.MustCompile("Available: postgresql 17, neo4j 5, kafka 3"),
@@ -150,7 +139,7 @@ func TestDatabaseUnknownEngineAndFailedProvisioning(t *testing.T) {
 	failing := newFakeCore(t)
 	failing.databasePhase = "failed"
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: failing.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps:                    []resource.TestStep{{Config: failing.config(postgres("")), ExpectError: regexp.MustCompile("Database provisioning failed")}},
 	})
 }
@@ -160,14 +149,14 @@ func TestDatabaseRemovedOutsideTerraformIsRecreated(t *testing.T) {
 	config := core.config(postgres(""))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: config},
 			{
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.projects = map[string]*fakeProject{}
+					clear(core.projects)
 				},
 				Config:             config,
 				PlanOnly:           true,
@@ -186,7 +175,7 @@ func TestDatabaseReportsCoreErrors(t *testing.T) {
   pgbouncer = true`))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("GET /v1/projects/available-databases") },
@@ -212,12 +201,12 @@ func TestDatabaseReportsCoreErrors(t *testing.T) {
 			{
 				PreConfig:   func() { core.fail("GET /v1/projects/:id/settings") },
 				Config:      config,
-				ExpectError: regexp.MustCompile("Unable to read database settings"),
+				ExpectError: regexp.MustCompile("Unable to read database(?s).*read settings"),
 			},
 			{
 				PreConfig:   func() { core.fail("POST /v1/decrypt") },
 				Config:      config,
-				ExpectError: regexp.MustCompile("Unable to read the connection string"),
+				ExpectError: regexp.MustCompile("read the connection string"),
 			},
 			{
 				PreConfig:   func() { core.fail("PUT /v1/projects/database/:id") },
@@ -236,7 +225,7 @@ func TestDatabaseReportsCoreErrors(t *testing.T) {
 				ExpectError: regexp.MustCompile("Unable to turn on PgBouncer"),
 			},
 			{
-				PreConfig:   func() { core.failReadAfterDatabaseUpdate = true },
+				PreConfig:   func() { core.failAfter["PUT /v1/projects/database/:id"] = "GET /v1/projects/:id" },
 				Config:      pooled,
 				ExpectError: regexp.MustCompile("Unable to read database"),
 			},
@@ -251,11 +240,11 @@ func TestDatabaseReportsCoreErrors(t *testing.T) {
 
 func TestDatabaseReadBackFailsAfterCreate(t *testing.T) {
 	core := newFakeCore(t)
-	core.failSettingsAfterDatabaseCreate = true
+	core.fail("GET /v1/projects/:id/settings")
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
-		Steps:                    []resource.TestStep{{Config: core.config(postgres("")), ExpectError: regexp.MustCompile("Unable to read database settings")}},
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps:                    []resource.TestStep{{Config: core.config(postgres("")), ExpectError: regexp.MustCompile("Unable to read database(?s).*read settings")}},
 	})
 }
 
@@ -263,15 +252,15 @@ func TestDatabaseImportThatCanNotBeClaimed(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(postgres(""))},
 			{
-				PreConfig:     func() { core.fail("PUT /v1/projects/:id/iac") },
-				ResourceName:  "brimble_database.db",
-				ImportState:   true,
-				ImportStateId: "db2",
-				ExpectError:   regexp.MustCompile("Unable to hand the database to IaC"),
+				PreConfig:         func() { core.fail("PUT /v1/projects/:id/iac") },
+				ResourceName:      "brimble_database.db",
+				ImportState:       true,
+				ImportStateIdFunc: resourceID("brimble_database.db"),
+				ExpectError:       regexp.MustCompile("Unable to hand the database to IaC"),
 			},
 		},
 	})

@@ -2,7 +2,10 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -21,6 +24,8 @@ const (
 	maxVolumeSize     = 50
 	defaultVolumeType = "web"
 )
+
+var volumeTypes = []string{defaultVolumeType, "database", "sandbox"}
 
 var volumeNamePattern = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 
@@ -82,10 +87,10 @@ func (r *volumeResource) ValidateConfig(ctx context.Context, req resource.Valida
 		resp.Diagnostics.AddAttributeError(path.Root("name"), "Invalid volume name", "Use up to 40 lowercase letters, digits and dashes.")
 	}
 	if size := config.Size.ValueInt64(); !config.Size.IsUnknown() && (size < minVolumeSize || size > maxVolumeSize) {
-		resp.Diagnostics.AddAttributeError(path.Root("size"), "Invalid volume size", "size must be between 10 and 50 GB.")
+		resp.Diagnostics.AddAttributeError(path.Root("size"), "Invalid volume size", fmt.Sprintf("size must be between %d and %d GB.", minVolumeSize, maxVolumeSize))
 	}
-	if volumeType := config.Type.ValueString(); !config.Type.IsNull() && volumeType != "web" && volumeType != "database" && volumeType != "sandbox" {
-		resp.Diagnostics.AddAttributeError(path.Root("type"), "Unknown volume type", "type must be web, database or sandbox.")
+	if !config.Type.IsNull() && !config.Type.IsUnknown() && !slices.Contains(volumeTypes, config.Type.ValueString()) {
+		resp.Diagnostics.AddAttributeError(path.Root("type"), "Unknown volume type", "type must be one of "+strings.Join(volumeTypes, ", ")+".")
 	}
 }
 

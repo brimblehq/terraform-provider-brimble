@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -88,15 +89,14 @@ func (r *autoscalingGroupResource) ValidateConfig(ctx context.Context, req resou
 	}
 	if !config.Active.IsNull() && !config.Active.ValueBool() {
 		if config.Replicas.IsNull() || (!config.Replicas.IsUnknown() && (config.Replicas.ValueInt64() < minReplicas || config.Replicas.ValueInt64() > maxReplicas)) {
-			resp.Diagnostics.AddAttributeError(path.Root("replicas"), "Invalid replicas", "An inactive group needs replicas between 1 and 8.")
+			resp.Diagnostics.AddAttributeError(path.Root("replicas"), "Invalid replicas", fmt.Sprintf("An inactive group needs replicas between %d and %d.", minReplicas, maxReplicas))
 		}
 		return
 	}
-	for name, value := range map[string]types.Int64{"min_containers": config.MinContainers, "max_containers": config.MaxContainers, "max_cpu": config.MaxCPU, "max_memory": config.MaxMemory} {
-		if value.IsNull() {
-			resp.Diagnostics.AddAttributeError(path.Root(name), "Missing scaling setting", name+" is required when the group is active.")
-		}
-	}
+	requireScaling(config.MinContainers, "min_containers", resp)
+	requireScaling(config.MaxContainers, "max_containers", resp)
+	requireScaling(config.MaxCPU, "max_cpu", resp)
+	requireScaling(config.MaxMemory, "max_memory", resp)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -107,10 +107,16 @@ func (r *autoscalingGroupResource) ValidateConfig(ctx context.Context, req resou
 		resp.Diagnostics.AddAttributeError(path.Root("max_containers"), "Invalid max_containers", "max_containers must be more than min_containers.")
 	}
 	if !config.MaxCPU.IsUnknown() && config.MaxCPU.ValueInt64() < minScalingTarget {
-		resp.Diagnostics.AddAttributeError(path.Root("max_cpu"), "Invalid max_cpu", "max_cpu must be 30 or more.")
+		resp.Diagnostics.AddAttributeError(path.Root("max_cpu"), "Invalid max_cpu", fmt.Sprintf("max_cpu must be %d or more.", minScalingTarget))
 	}
 	if !config.MaxMemory.IsUnknown() && config.MaxMemory.ValueInt64() < minScalingTarget {
-		resp.Diagnostics.AddAttributeError(path.Root("max_memory"), "Invalid max_memory", "max_memory must be 30 or more.")
+		resp.Diagnostics.AddAttributeError(path.Root("max_memory"), "Invalid max_memory", fmt.Sprintf("max_memory must be %d or more.", minScalingTarget))
+	}
+}
+
+func requireScaling(value types.Int64, name string, resp *resource.ValidateConfigResponse) {
+	if value.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root(name), "Missing scaling setting", name+" is required when the group is active.")
 	}
 }
 

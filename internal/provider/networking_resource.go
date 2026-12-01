@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -82,13 +83,8 @@ func (r *networkingResource) ValidateConfig(ctx context.Context, req resource.Va
 }
 
 func checkOneOf(value types.String, at path.Path, allowed []string, resp *resource.ValidateConfigResponse) {
-	if value.IsNull() || value.IsUnknown() {
+	if value.IsNull() || value.IsUnknown() || slices.Contains(allowed, value.ValueString()) {
 		return
-	}
-	for _, option := range allowed {
-		if value.ValueString() == option {
-			return
-		}
 	}
 	resp.Diagnostics.AddAttributeError(at, "Unknown value", "Use one of: "+strings.Join(allowed, "; ")+".")
 }
@@ -159,7 +155,7 @@ func (r *networkingResource) Delete(ctx context.Context, req resource.DeleteRequ
 		return
 	}
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to read service", err.Error())
+		resp.Diagnostics.AddError("Unable to read the service to reset networking", err.Error())
 		return
 	}
 	defaults := client.NetworkSettings{
@@ -193,14 +189,14 @@ func (r *networkingResource) save(ctx context.Context, plan *networkingModel, se
 }
 
 func boolOr(value types.Bool, fallback bool) bool {
-	if value.IsNull() || value.IsUnknown() {
+	if value.IsUnknown() {
 		return fallback
 	}
 	return value.ValueBool()
 }
 
 func stringOr(value types.String, fallback string) string {
-	if value.IsNull() || value.IsUnknown() {
+	if value.IsUnknown() {
 		return fallback
 	}
 	return value.ValueString()

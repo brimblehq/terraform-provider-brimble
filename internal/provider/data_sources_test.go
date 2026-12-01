@@ -16,7 +16,7 @@ func TestCatalogDataSources(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config: core.config(`
 data "brimble_regions" "all" {}
@@ -42,7 +42,7 @@ func TestCatalogDataSourceErrors(t *testing.T) {
 		core := newFakeCore(t)
 		core.fail(route)
 		resource.UnitTest(t, resource.TestCase{
-			ProtoV6ProviderFactories: core.providers(),
+			ProtoV6ProviderFactories: providerFactories(),
 			Steps:                    []resource.TestStep{{Config: core.config(`data "` + source + `" "all" {}`), ExpectError: regexp.MustCompile("Unable to read")}},
 		})
 	}
@@ -59,7 +59,7 @@ data "brimble_service" "api" {
 }`)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: config,
@@ -90,7 +90,7 @@ func TestServiceDataSourceErrors(t *testing.T) {
 	config := core.config(`data "brimble_service" "seeded" { id = "prj-seeded" }`)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: config,

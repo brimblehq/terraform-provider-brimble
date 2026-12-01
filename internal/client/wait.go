@@ -33,7 +33,7 @@ func (c *Client) WaitForDeploy(ctx context.Context, projectID, logID string) err
 		if err != nil {
 			return false, err
 		}
-		for _, log := range logs.Logs {
+		for _, log := range logs {
 			if log.ID != logID {
 				continue
 			}

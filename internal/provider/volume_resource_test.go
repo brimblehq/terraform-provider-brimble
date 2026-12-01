@@ -3,7 +3,6 @@ package provider
 import (
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -53,7 +52,7 @@ func TestVolumeLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(volume("")),
@@ -79,7 +78,7 @@ func TestVolumeLifecycle(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.volumes = nil
+					clear(core.volumes)
 				},
 				Config:             core.config(volume(`  type = "database"`)),
 				PlanOnly:           true,
@@ -96,7 +95,7 @@ func TestVolumeValidation(t *testing.T) {
 		config  string
 	}{
 		{"Invalid volume name", strings.Replace(volume(""), `= "data"`, `= "Data_1"`, 1)},
-		{"Invalid volume size", strings.Replace(volume(""), "20", "60", 1)},
+		{"Invalid volume size", strings.Replace(volume(""), "size   = 20", "size   = 60", 1)},
 		{"Unknown volume type", volume(`  type = "cache"`)},
 		{"Choose one volume", volume("") + imageService(`
   volume          = { id = brimble_volume.data.id, mount_path = "/data" }
@@ -105,10 +104,10 @@ func TestVolumeValidation(t *testing.T) {
 		{"Invalid mount path", imageService(`  persistent_disk = { size = 10, mount_path = "data" }`)},
 		{"Invalid disk size", serviceWithDisk(200)},
 	}
-	for index, c := range cases {
-		t.Run(strconv.Itoa(index), func(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.message, func(t *testing.T) {
 			resource.UnitTest(t, resource.TestCase{
-				ProtoV6ProviderFactories: core.providers(),
+				ProtoV6ProviderFactories: providerFactories(),
 				Steps:                    []resource.TestStep{{Config: core.config(c.config), ExpectError: regexp.MustCompile(c.message)}},
 			})
 		})
@@ -119,7 +118,7 @@ func TestServiceAttachesAndDetachesVolume(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(serviceWithVolume("/data")),
@@ -161,7 +160,7 @@ resource "brimble_volume" "other" {
 }`
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(other + serviceWithVolume("/data"))},
 			{
@@ -180,7 +179,7 @@ func TestServicePersistentDisk(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(serviceWithDisk(10)),
@@ -212,7 +211,7 @@ func TestServiceAutoscalingGroup(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(imageService(`  autoscaling_group_id = "group-1"`)),
@@ -235,7 +234,7 @@ func TestVolumeReportsCoreErrors(t *testing.T) {
 	config := core.config(volume(""))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/volumes") },
@@ -272,7 +271,7 @@ func TestVolumeAttachedElsewhereCanNotBeDeleted(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(volume(""))},
 			{

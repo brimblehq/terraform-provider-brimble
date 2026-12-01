@@ -19,13 +19,9 @@ var unexpectedValue = tftypes.NewValue(unexpectedObject, map[string]tftypes.Valu
 
 var unexpectedSchema = schema.Schema{Attributes: map[string]schema.Attribute{"unexpected": schema.StringAttribute{Optional: true}}}
 
-func mismatchedPlan() tfsdk.Plan {
-	return tfsdk.Plan{Schema: unexpectedSchema, Raw: unexpectedValue}
-}
+var mismatchedPlan = tfsdk.Plan{Schema: unexpectedSchema, Raw: unexpectedValue}
 
-func mismatchedState() tfsdk.State {
-	return tfsdk.State{Schema: unexpectedSchema, Raw: unexpectedValue}
-}
+var mismatchedState = tfsdk.State{Schema: unexpectedSchema, Raw: unexpectedValue}
 
 func requireError(t *testing.T, name string, diagnostics diag.Diagnostics) {
 	t.Helper()
@@ -38,20 +34,20 @@ func checkResourceRejectsMismatchedData(t *testing.T, r resource.Resource) {
 	t.Helper()
 	ctx := context.Background()
 
-	create := &resource.CreateResponse{State: mismatchedState()}
-	r.Create(ctx, resource.CreateRequest{Plan: mismatchedPlan()}, create)
+	create := &resource.CreateResponse{State: mismatchedState}
+	r.Create(ctx, resource.CreateRequest{Plan: mismatchedPlan}, create)
 	requireError(t, "create", create.Diagnostics)
 
-	read := &resource.ReadResponse{State: mismatchedState()}
-	r.Read(ctx, resource.ReadRequest{State: mismatchedState()}, read)
+	read := &resource.ReadResponse{State: mismatchedState}
+	r.Read(ctx, resource.ReadRequest{State: mismatchedState}, read)
 	requireError(t, "read", read.Diagnostics)
 
-	update := &resource.UpdateResponse{State: mismatchedState()}
-	r.Update(ctx, resource.UpdateRequest{Plan: mismatchedPlan(), State: mismatchedState()}, update)
+	update := &resource.UpdateResponse{State: mismatchedState}
+	r.Update(ctx, resource.UpdateRequest{Plan: mismatchedPlan, State: mismatchedState}, update)
 	requireError(t, "update", update.Diagnostics)
 
-	remove := &resource.DeleteResponse{State: mismatchedState()}
-	r.Delete(ctx, resource.DeleteRequest{State: mismatchedState()}, remove)
+	remove := &resource.DeleteResponse{State: mismatchedState}
+	r.Delete(ctx, resource.DeleteRequest{State: mismatchedState}, remove)
 	requireError(t, "delete", remove.Diagnostics)
 }
 
@@ -76,7 +72,7 @@ func TestResourcesRejectMismatchedData(t *testing.T) {
 
 	for _, r := range []resource.Resource{newDatabaseResource(), newServiceResource()} {
 		modify := &resource.ModifyPlanResponse{}
-		r.(resource.ResourceWithModifyPlan).ModifyPlan(context.Background(), resource.ModifyPlanRequest{Plan: mismatchedPlan(), State: mismatchedState()}, modify)
+		r.(resource.ResourceWithModifyPlan).ModifyPlan(context.Background(), resource.ModifyPlanRequest{Plan: mismatchedPlan, State: mismatchedState}, modify)
 		requireError(t, "modify plan", modify.Diagnostics)
 	}
 

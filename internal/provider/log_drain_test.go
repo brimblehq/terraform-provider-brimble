@@ -2,13 +2,10 @@ package provider
 
 import (
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
-
-	"github.com/brimblehq/terraform-provider-brimble/internal/client"
 )
 
 func httpsDrain(attributes string) string {
@@ -38,19 +35,17 @@ const externalBucket = `
     access_key_id     = "AK"
     secret_access_key = "SK"`
 
-func subscription() string {
-	return imageService("") + httpsDrain("") + `
+var subscriptionConfig = imageService("") + httpsDrain("") + `
 resource "brimble_log_drain_subscription" "api" {
   project_id = brimble_service.api.id
   drain_id   = brimble_log_drain.logs.id
 }`
-}
 
 func TestHTTPSDrainLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(httpsDrain(`  headers = { Authorization = "Bearer one" }`)),
@@ -94,7 +89,7 @@ func TestHTTPSDrainDrift(t *testing.T) {
 	config := core.config(httpsDrain(`  headers = { Authorization = "Bearer one" }`))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: config},
 			{
@@ -127,7 +122,7 @@ func TestHTTPSDrainDrift(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.drains = map[string]*client.LogDrain{}
+					clear(core.drains)
 				},
 				Config:             config,
 				PlanOnly:           true,
@@ -141,7 +136,7 @@ func TestS3DrainLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(s3Drain(externalBucket)),
@@ -183,7 +178,7 @@ func TestManagedBucketDrain(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(s3Drain(`    storage_bucket_id = "bucket-1"`)),
@@ -228,17 +223,17 @@ resource "brimble_log_drain" "logs" {
 		{"Incomplete keys", s3Drain("    storage_bucket_id = \"bucket-1\"\n    access_key_id = \"AK\"")},
 		{"Invalid key prefix", s3Drain("    storage_bucket_id = \"bucket-1\"\n    key_prefix = \"/logs/\"")},
 	}
-	for index, c := range cases {
-		t.Run(strconv.Itoa(index), func(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.message, func(t *testing.T) {
 			resource.UnitTest(t, resource.TestCase{
-				ProtoV6ProviderFactories: core.providers(),
+				ProtoV6ProviderFactories: providerFactories(),
 				Steps:                    []resource.TestStep{{Config: core.config(c.config), ExpectError: regexp.MustCompile(c.message)}},
 			})
 		})
 	}
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config: core.config(imageService("") + httpsDrain(`  type = brimble_service.api.id == "" ? "s3" : "https"`)),
 			Check:  resource.TestCheckResourceAttr("brimble_log_drain.logs", "type", "https"),
@@ -251,7 +246,7 @@ func TestLogDrainReportsCoreErrors(t *testing.T) {
 	config := core.config(httpsDrain(""))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/drains") },
@@ -282,10 +277,10 @@ func TestLogDrainSubscription(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
-				Config: core.config(subscription()),
+				Config: core.config(subscriptionConfig),
 				Check:  resource.TestCheckResourceAttrSet("brimble_log_drain_subscription.api", "id"),
 			},
 			{
@@ -298,20 +293,20 @@ func TestLogDrainSubscription(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.subscriptions = map[string]bool{}
+					clear(core.subscriptions)
 				},
-				Config:             core.config(subscription()),
+				Config:             core.config(subscriptionConfig),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: true,
 			},
-			{Config: core.config(subscription())},
+			{Config: core.config(subscriptionConfig)},
 			{
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.projects = map[string]*fakeProject{}
+					clear(core.projects)
 				},
-				Config:             core.config(subscription()),
+				Config:             core.config(subscriptionConfig),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: true,
 			},
@@ -321,10 +316,10 @@ func TestLogDrainSubscription(t *testing.T) {
 
 func TestLogDrainSubscriptionReportsCoreErrors(t *testing.T) {
 	core := newFakeCore(t)
-	config := core.config(subscription())
+	config := core.config(subscriptionConfig)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("PATCH /v1/projects/:id/drains/:id/subscription") },

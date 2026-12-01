@@ -26,7 +26,11 @@ resource "brimble_environment" "production" {
 `
 
 func imageService(body string) string {
-	return serviceEnvironment + `
+	return serviceEnvironment + apiService(body)
+}
+
+func apiService(body string) string {
+	return `
 resource "brimble_service" "api" {
   name           = "api"
   environment_id = brimble_environment.production.id
@@ -40,7 +44,7 @@ func TestImageServiceLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(imageService(`
@@ -116,7 +120,7 @@ resource "brimble_service" "worker" {
   region         = "region-1"
   type           = "worker"
   repository = {
-    git             = "github"
+    git             = "GITHUB"
     name            = "acme/jobs"
     branch          = "` + branch + `"
     installation_id = "42"
@@ -132,7 +136,7 @@ resource "brimble_service" "worker" {
   }`
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: repositoryService("main", ""),
@@ -165,7 +169,7 @@ func TestCronOnCreateAndTypeChange(t *testing.T) {
 	}
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: service("worker"),
@@ -183,7 +187,7 @@ func TestSwitchingSourceReplacesTheService(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(imageService(""))},
 			{
@@ -193,7 +197,7 @@ resource "brimble_service" "api" {
   environment_id = brimble_environment.production.id
   region         = "region-1"
   repository = {
-    git    = "gitlab"
+    git    = "GITLAB"
     name   = "acme/api"
     branch = "main"
   }
@@ -221,7 +225,7 @@ resource "brimble_service" "api" {
   environment_id = brimble_environment.production.id
   region         = "region-1"
   repository = {
-    git    = "github"
+    git    = "GITHUB"
     name   = "acme/api"
     branch = "main"
   }
@@ -235,7 +239,7 @@ resource "brimble_service" "api" {
 
 	for message, config := range cases {
 		resource.UnitTest(t, resource.TestCase{
-			ProtoV6ProviderFactories: core.providers(),
+			ProtoV6ProviderFactories: providerFactories(),
 			Steps:                    []resource.TestStep{{Config: core.config(config), ExpectError: regexp.MustCompile(message)}},
 		})
 	}
@@ -245,14 +249,14 @@ func TestServiceDeployFailureAndPlanDowngrade(t *testing.T) {
 	failing := newFakeCore(t)
 	failing.deployStatus = "FAILED"
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: failing.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps:                    []resource.TestStep{{Config: failing.config(imageService("")), ExpectError: regexp.MustCompile("Service deploy failed")}},
 	})
 
 	downgraded := newFakeCore(t)
 	downgraded.downgradeToStatic = true
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: downgraded.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps:                    []resource.TestStep{{Config: downgraded.config(imageService("")), ExpectError: regexp.MustCompile("created the service as static, not web")}},
 	})
 }
@@ -261,7 +265,7 @@ func TestServiceUpdateDeployFailure(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(imageService(""))},
 			{
@@ -282,7 +286,7 @@ func TestServiceRemovedOutsideTerraformIsRecreated(t *testing.T) {
 	config := core.config(imageService(""))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: config},
 			{
@@ -307,7 +311,7 @@ func TestServiceReportsCoreErrors(t *testing.T) {
 	changed := core.config(imageService(`  start_command = "node server.js"`))
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/projects") },
@@ -328,7 +332,7 @@ func TestServiceReportsCoreErrors(t *testing.T) {
 			{
 				PreConfig:   func() { core.fail("GET /v1/projects/:id/settings") },
 				Config:      config,
-				ExpectError: regexp.MustCompile("Unable to read service settings"),
+				ExpectError: regexp.MustCompile("Unable to read service(?s).*read settings"),
 			},
 			{
 				PreConfig:   func() { core.fail("PATCH /v1/projects/:id/settings") },
@@ -348,15 +352,15 @@ func TestServiceImportOfAServiceThatCanNotBeClaimed(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(imageService(""))},
 			{
-				PreConfig:     func() { core.fail("PUT /v1/projects/:id/iac") },
-				ResourceName:  "brimble_service.api",
-				ImportState:   true,
-				ImportStateId: "prj2",
-				ExpectError:   regexp.MustCompile("Unable to hand the service to IaC"),
+				PreConfig:         func() { core.fail("PUT /v1/projects/:id/iac") },
+				ResourceName:      "brimble_service.api",
+				ImportState:       true,
+				ImportStateIdFunc: resourceID("brimble_service.api"),
+				ExpectError:       regexp.MustCompile("Unable to hand the service to IaC"),
 			},
 		},
 	})
@@ -366,7 +370,7 @@ func TestServiceReadBackFailures(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("GET /v1/projects/:id") },
@@ -375,7 +379,7 @@ func TestServiceReadBackFailures(t *testing.T) {
 			},
 			{Config: core.config(imageService(""))},
 			{
-				PreConfig:   func() { core.failReadAfterPatch = true },
+				PreConfig:   func() { core.failAfter["PATCH /v1/projects/:id/settings"] = "GET /v1/projects/:id" },
 				Config:      core.config(imageService(`  start_command = "node server.js"`)),
 				ExpectError: regexp.MustCompile("Unable to read service"),
 			},
@@ -388,7 +392,7 @@ func TestServiceCreatedWithoutADeployLog(t *testing.T) {
 	core.skipDeployLog = true
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config: core.config(imageService(`  public = false`)),
 			Check:  resource.TestCheckResourceAttr("brimble_service.api", "public", "false"),

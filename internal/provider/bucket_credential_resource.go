@@ -82,7 +82,7 @@ func (r *bucketCredentialResource) Create(ctx context.Context, req resource.Crea
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), credential.ID)...)
-	secret, err := r.client.Decrypt(ctx, []string{credential.SecretAccessKey})
+	secret, err := r.client.Decrypt(ctx, credential.SecretAccessKey)
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to read the credential secret", err.Error())
 		return
@@ -90,7 +90,7 @@ func (r *bucketCredentialResource) Create(ctx context.Context, req resource.Crea
 
 	plan.ID = types.StringValue(credential.ID)
 	plan.AccessKeyID = types.StringValue(credential.AccessKeyID)
-	plan.SecretAccessKey = types.StringValue(secret[0])
+	plan.SecretAccessKey = types.StringValue(secret)
 	plan.Region = types.StringValue(credential.Region)
 	plan.Endpoint = types.StringValue(credential.Endpoint)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)

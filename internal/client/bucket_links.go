@@ -11,19 +11,16 @@ type BucketLink struct {
 }
 
 type SkippedBucketEnv struct {
-	ProjectID string `json:"projectId"`
-	Key       string `json:"key"`
-	Reason    string `json:"reason"`
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
 }
 
 type BucketLinkResult struct {
-	Linked  []string           `json:"linked"`
 	Skipped []SkippedBucketEnv `json:"skipped"`
 }
 
 type LinkedProject struct {
 	ProjectID    string `json:"projectId"`
-	Name         string `json:"name"`
 	CredentialID string `json:"credentialId"`
 }
 
@@ -35,10 +32,6 @@ type unlinkBucketRequest struct {
 	ProjectIDs []string `json:"projectIds"`
 }
 
-type unlinkedProjects struct {
-	Unlinked []string `json:"unlinked"`
-}
-
 func (c *Client) LinkBucket(ctx context.Context, bucketID string, link BucketLink) (BucketLinkResult, error) {
 	var result BucketLinkResult
 	err := c.do(ctx, http.MethodPost, bucketPath(bucketID)+"/link-projects", nil, linkBucketRequest{Links: []BucketLink{link}}, &result)
@@ -46,8 +39,7 @@ func (c *Client) LinkBucket(ctx context.Context, bucketID string, link BucketLin
 }
 
 func (c *Client) UnlinkBucket(ctx context.Context, bucketID, projectID string) error {
-	var result unlinkedProjects
-	return c.do(ctx, http.MethodPost, bucketPath(bucketID)+"/unlink-projects", nil, unlinkBucketRequest{ProjectIDs: []string{projectID}}, &result)
+	return c.do(ctx, http.MethodPost, bucketPath(bucketID)+"/unlink-projects", nil, unlinkBucketRequest{ProjectIDs: []string{projectID}}, nil)
 }
 
 func (c *Client) LinkedProjects(ctx context.Context, bucketID string) ([]LinkedProject, error) {

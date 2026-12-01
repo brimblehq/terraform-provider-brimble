@@ -27,7 +27,7 @@ func TestBucketLifecycle(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(bucket("") + credential),
@@ -89,7 +89,7 @@ resource "brimble_bucket" "uploads" {
 }`)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config: linked,
 			Check:  resource.TestCheckResourceAttrPair("brimble_bucket.uploads", "project_id", "brimble_service.api", "id"),
@@ -102,7 +102,7 @@ func TestBucketWithObjectsRefusesDestroyWithoutForce(t *testing.T) {
 	core.bucketsHaveObjects = true
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(bucket(""))},
 			{
@@ -119,7 +119,7 @@ func TestBucketAndCredentialRemovedOutsideTerraform(t *testing.T) {
 	config := core.config(bucket("") + credential)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: config},
 			{
@@ -138,7 +138,7 @@ func TestBucketAndCredentialRemovedOutsideTerraform(t *testing.T) {
 				PreConfig: func() {
 					core.mu.Lock()
 					defer core.mu.Unlock()
-					core.buckets = map[string]*fakeBucket{}
+					clear(core.buckets)
 				},
 				Config:             config,
 				PlanOnly:           true,
@@ -152,7 +152,7 @@ func TestBucketCredentialRole(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config: core.config(bucket("") + `
 resource "brimble_bucket_credential" "app" {
@@ -171,7 +171,7 @@ func TestBucketReportsCoreErrors(t *testing.T) {
 	public := core.config(bucket(`  public = true`) + credential)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				PreConfig:   func() { core.fail("POST /v1/storage/buckets") },
@@ -228,15 +228,15 @@ func TestBucketImportThatCanNotBeClaimed(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(bucket(""))},
 			{
-				PreConfig:     func() { core.fail("PUT /v1/storage/buckets/:id/iac") },
-				ResourceName:  "brimble_bucket.uploads",
-				ImportState:   true,
-				ImportStateId: "bkt2",
-				ExpectError:   regexp.MustCompile("Unable to hand the bucket to IaC"),
+				PreConfig:         func() { core.fail("PUT /v1/storage/buckets/:id/iac") },
+				ResourceName:      "brimble_bucket.uploads",
+				ImportState:       true,
+				ImportStateIdFunc: resourceID("brimble_bucket.uploads"),
+				ExpectError:       regexp.MustCompile("Unable to hand the bucket to IaC"),
 			},
 		},
 	})

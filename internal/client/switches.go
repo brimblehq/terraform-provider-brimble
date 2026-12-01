@@ -24,35 +24,26 @@ type branchFilterRequest struct {
 	Pattern string `json:"pattern,omitempty"`
 }
 
-type switchResult struct {
-	ID string `json:"id"`
-}
-
 func switchPath(name, projectID string) string {
 	return "/v1/projects/" + name + "/" + url.PathEscape(projectID)
 }
 
 func (c *Client) SetMaintenance(ctx context.Context, projectID string, on bool) error {
-	var result switchResult
-	return c.do(ctx, http.MethodPut, switchPath("maintenance", projectID), nil, maintenanceRequest{Maintenance: on}, &result)
+	return c.do(ctx, http.MethodPut, switchPath("maintenance", projectID), nil, maintenanceRequest{Maintenance: on}, nil)
 }
 
 func (c *Client) SetPreviewDeployments(ctx context.Context, projectID string, on bool) error {
-	var result switchResult
-	return c.do(ctx, http.MethodPut, switchPath("preview-deployments", projectID), nil, switchRequest{Enabled: on}, &result)
+	return c.do(ctx, http.MethodPut, switchPath("preview-deployments", projectID), nil, switchRequest{Enabled: on}, nil)
 }
 
 func (c *Client) SetCrossEnvironmentAccess(ctx context.Context, projectID string, on bool) error {
-	var result switchResult
-	return c.do(ctx, http.MethodPut, switchPath("cross-environment-access", projectID), nil, switchRequest{Enabled: on}, &result)
+	return c.do(ctx, http.MethodPut, switchPath("cross-environment-access", projectID), nil, switchRequest{Enabled: on}, nil)
 }
 
 func (c *Client) SetPreviewBranchFilter(ctx context.Context, projectID, pattern string) error {
-	var result switchResult
-	return c.do(ctx, http.MethodPut, switchPath("preview-branch-filter", projectID), nil, branchFilterRequest{Enabled: pattern != "", Pattern: pattern}, &result)
+	return c.do(ctx, http.MethodPut, switchPath("preview-branch-filter", projectID), nil, branchFilterRequest{Enabled: pattern != "", Pattern: pattern}, nil)
 }
 
 func (c *Client) SetPasswordProtection(ctx context.Context, projectID, password string) error {
-	var result switchResult
-	return c.do(ctx, http.MethodPut, switchPath("password-protect", projectID), nil, passwordRequest{PasswordEnabled: password != "", Password: password}, &result)
+	return c.do(ctx, http.MethodPut, switchPath("password-protect", projectID), nil, passwordRequest{PasswordEnabled: password != "", Password: password}, nil)
 }

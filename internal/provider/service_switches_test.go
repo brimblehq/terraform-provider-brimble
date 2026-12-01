@@ -14,19 +14,11 @@ const allSwitches = `
   cross_environment_access = true
   password                 = "let-me-in"`
 
-func setProjects(core *fakeCore, change func(*fakeProject)) {
-	core.mu.Lock()
-	defer core.mu.Unlock()
-	for _, project := range core.projects {
-		change(project)
-	}
-}
-
 func TestServiceSwitches(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{
 				Config: core.config(imageService("")),
@@ -47,7 +39,11 @@ func TestServiceSwitches(t *testing.T) {
 				),
 			},
 			{
-				PreConfig:          func() { setProjects(core, func(project *fakeProject) { project.password = "" }) },
+				PreConfig: func() {
+					for _, project := range core.projects {
+						project.password = ""
+					}
+				},
 				Config:             core.config(imageService(allSwitches)),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: true,
@@ -75,7 +71,7 @@ func TestServiceCreatedWithSwitches(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config: core.config(imageService(allSwitches)),
 			Check:  resource.TestCheckResourceAttr("brimble_service.api", "password_protected", "true"),
@@ -87,7 +83,7 @@ func TestServiceSwitchValidationAndErrors(t *testing.T) {
 	core := newFakeCore(t)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: core.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{
 			{Config: core.config(imageService(`  password = "short"`)), ExpectError: regexp.MustCompile("Password too short")},
 			{
@@ -116,6 +112,7 @@ func TestServiceSwitchValidationAndErrors(t *testing.T) {
 				ExpectError: regexp.MustCompile("Unable to change cross-environment access"),
 			},
 			{
+				PreConfig:   func() { core.freePlan = true },
 				Config:      core.config(imageService(`  password = "let-me-in"`)),
 				ExpectError: regexp.MustCompile("Unable to change password protection"),
 			},
@@ -125,7 +122,7 @@ func TestServiceSwitchValidationAndErrors(t *testing.T) {
 	failing := newFakeCore(t)
 	failing.freePlan = true
 	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: failing.providers(),
+		ProtoV6ProviderFactories: providerFactories(),
 		Steps: []resource.TestStep{{
 			Config:      failing.config(imageService(`  maintenance = true`)),
 			ExpectError: regexp.MustCompile("Unable to change maintenance mode"),

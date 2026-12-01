@@ -28,8 +28,6 @@ type AutoscalingGroupRequest struct {
 	TeamID        string `json:"team_id,omitempty"`
 }
 
-type autoscalingUpdated struct{}
-
 func autoscalingPath(id string) string {
 	return "/v1/autoscaling/" + url.PathEscape(id)
 }
@@ -49,8 +47,7 @@ func (c *Client) GetAutoscalingGroup(ctx context.Context, id string) (Autoscalin
 
 func (c *Client) UpdateAutoscalingGroup(ctx context.Context, id string, req AutoscalingGroupRequest) error {
 	req.TeamID = c.teamID
-	var updated autoscalingUpdated
-	return c.do(ctx, http.MethodPut, autoscalingPath(id), nil, req, &updated)
+	return c.do(ctx, http.MethodPut, autoscalingPath(id), nil, req, nil)
 }
 
 func (c *Client) DeleteAutoscalingGroup(ctx context.Context, id string) error {

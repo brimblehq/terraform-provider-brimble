@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -27,6 +29,8 @@ const (
 	allChannels            = "all_channels"
 	specificChannels       = "specific_channels"
 )
+
+var alertMetrics = []string{"cpu_usage_percent", "memory_usage_percent", "disk_usage_percent", "container_restarts", "response_time_p95_ms"}
 
 type alertRuleResource struct {
 	client *client.Client
@@ -105,24 +109,22 @@ func (r *alertRuleResource) ValidateConfig(ctx context.Context, req resource.Val
 		return
 	}
 	metric := config.Metric.ValueString()
-	switch {
-	case config.Metric.IsUnknown():
-	case metric == "cpu_usage_percent", metric == "memory_usage_percent", metric == "disk_usage_percent", metric == "container_restarts", metric == "response_time_p95_ms":
-	default:
-		resp.Diagnostics.AddAttributeError(path.Root("metric"), "Unknown metric", "metric must be cpu_usage_percent, memory_usage_percent, disk_usage_percent, container_restarts or response_time_p95_ms.")
+	if !config.Metric.IsUnknown() && !slices.Contains(alertMetrics, metric) {
+		resp.Diagnostics.AddAttributeError(path.Root("metric"), "Unknown metric", "metric must be one of "+strings.Join(alertMetrics, ", ")+".")
 	}
 	if condition := config.Condition.ValueString(); !config.Condition.IsUnknown() && condition != "above" && condition != "below" {
 		resp.Diagnostics.AddAttributeError(path.Root("condition"), "Unknown condition", "condition must be above or below.")
 	}
 	threshold := config.Threshold.ValueFloat64()
-	if !config.Threshold.IsUnknown() && (threshold <= 0 || strings.HasSuffix(metric, "_percent") && threshold > maxPercentThreshold) {
-		resp.Diagnostics.AddAttributeError(path.Root("threshold"), "Invalid threshold", "threshold must be more than 0, and at most 100 for percentages.")
+	percent := strings.HasSuffix(metric, "_percent")
+	if !config.Threshold.IsUnknown() && (threshold <= 0 || (percent && threshold > maxPercentThreshold)) {
+		resp.Diagnostics.AddAttributeError(path.Root("threshold"), "Invalid threshold", fmt.Sprintf("threshold must be more than 0, and at most %d for percentages.", maxPercentThreshold))
 	}
-	if duration := config.DurationSeconds.ValueInt64(); !config.DurationSeconds.IsUnknown() && duration < minAlertDuration || duration > maxAlertDuration {
-		resp.Diagnostics.AddAttributeError(path.Root("duration_seconds"), "Invalid duration", "duration_seconds must be between 60 and 3600.")
+	if duration := config.DurationSeconds.ValueInt64(); !config.DurationSeconds.IsUnknown() && (duration < minAlertDuration || duration > maxAlertDuration) {
+		resp.Diagnostics.AddAttributeError(path.Root("duration_seconds"), "Invalid duration", fmt.Sprintf("duration_seconds must be between %d and %d.", minAlertDuration, maxAlertDuration))
 	}
 	if !config.CooldownSeconds.IsNull() && !config.CooldownSeconds.IsUnknown() && config.CooldownSeconds.ValueInt64() < minAlertCooldown {
-		resp.Diagnostics.AddAttributeError(path.Root("cooldown_seconds"), "Invalid cooldown", "cooldown_seconds must be 60 or more.")
+		resp.Diagnostics.AddAttributeError(path.Root("cooldown_seconds"), "Invalid cooldown", fmt.Sprintf("cooldown_seconds must be %d or more.", minAlertCooldown))
 	}
 	if config.ChannelIDs.IsUnknown() || config.ChannelMode.IsUnknown() {
 		return
@@ -153,9 +155,7 @@ func (r *alertRuleResource) Create(ctx context.Context, req resource.CreateReque
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), rule.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), plan.ProjectID)...)
 	if !plan.Enabled.ValueBool() {
-		update := alertRuleRequest(plan)
-		update.Enabled = plan.Enabled.ValueBoolPointer()
-		rule, err = r.client.UpdateAlertRule(ctx, plan.ProjectID.ValueString(), rule.ID, update)
+		rule, err = r.client.UpdateAlertRule(ctx, plan.ProjectID.ValueString(), rule.ID, alertRuleRequest(plan))
 		if err != nil {
 			resp.Diagnostics.AddError("Unable to disable the alert rule", err.Error())
 			return
@@ -193,9 +193,7 @@ func (r *alertRuleResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
-	update := alertRuleRequest(plan)
-	update.Enabled = plan.Enabled.ValueBoolPointer()
-	rule, err := r.client.UpdateAlertRule(ctx, state.ProjectID.ValueString(), state.ID.ValueString(), update)
+	rule, err := r.client.UpdateAlertRule(ctx, state.ProjectID.ValueString(), state.ID.ValueString(), alertRuleRequest(plan))
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to update alert rule", err.Error())
 		return
@@ -237,6 +235,7 @@ func alertRuleRequest(plan alertRuleModel) client.AlertRuleRequest {
 		CooldownSeconds: plan.CooldownSeconds.ValueInt64(),
 		ChannelMode:     plan.ChannelMode.ValueString(),
 		ChannelIDs:      stringList(plan.ChannelIDs),
+		Enabled:         plan.Enabled.ValueBool(),
 	}
 }
 

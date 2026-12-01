@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 
-	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -11,94 +10,161 @@ import (
 	"github.com/brimblehq/terraform-provider-brimble/internal/client"
 )
 
-type catalogDataSource struct {
-	client      *client.Client
-	name        string
-	description string
-	element     types.ObjectType
-	list        func(context.Context, *client.Client) ([]map[string]attr.Value, error)
+type catalogBase struct {
+	client *client.Client
+	name   string
 }
 
-type catalogModel struct {
-	Items types.List `tfsdk:"items"`
+type regionsDataSource struct {
+	catalogBase
+}
+
+type storageRegionsDataSource struct {
+	catalogBase
+}
+
+type databaseEnginesDataSource struct {
+	catalogBase
+}
+
+type regionItem struct {
+	ID        types.String `tfsdk:"id"`
+	Name      types.String `tfsdk:"name"`
+	Type      types.String `tfsdk:"type"`
+	Country   types.String `tfsdk:"country"`
+	Available types.Bool   `tfsdk:"available"`
+}
+
+type storageRegionItem struct {
+	ID           types.String `tfsdk:"id"`
+	Name         types.String `tfsdk:"name"`
+	PublicAccess types.Bool   `tfsdk:"public_access"`
+}
+
+type databaseEngineItem struct {
+	ID      types.String `tfsdk:"id"`
+	Engine  types.String `tfsdk:"engine"`
+	Version types.String `tfsdk:"version"`
+}
+
+type regionsModel struct {
+	Items []regionItem `tfsdk:"items"`
+}
+
+type storageRegionsModel struct {
+	Items []storageRegionItem `tfsdk:"items"`
+}
+
+type databaseEnginesModel struct {
+	Items []databaseEngineItem `tfsdk:"items"`
 }
 
 func newRegionsDataSource() datasource.DataSource {
-	return &catalogDataSource{
-		name:        "regions",
-		description: "Regions services and databases can run in.",
-		element:     types.ObjectType{AttrTypes: map[string]attr.Type{"id": types.StringType, "name": types.StringType, "type": types.StringType, "country": types.StringType, "available": types.BoolType}},
-		list: func(ctx context.Context, c *client.Client) ([]map[string]attr.Value, error) {
-			regions, err := c.Regions(ctx)
-			items := make([]map[string]attr.Value, 0, len(regions))
-			for _, region := range regions {
-				items = append(items, map[string]attr.Value{"id": types.StringValue(region.ID), "name": types.StringValue(region.Name), "type": types.StringValue(region.Type), "country": types.StringValue(region.Country), "available": types.BoolValue(region.Available)})
-			}
-			return items, err
-		},
-	}
+	return &regionsDataSource{catalogBase{name: "regions"}}
 }
 
 func newStorageRegionsDataSource() datasource.DataSource {
-	return &catalogDataSource{
-		name:        "storage_regions",
-		description: "Regions buckets can be created in.",
-		element:     types.ObjectType{AttrTypes: map[string]attr.Type{"id": types.StringType, "name": types.StringType, "public_access": types.BoolType}},
-		list: func(ctx context.Context, c *client.Client) ([]map[string]attr.Value, error) {
-			regions, err := c.StorageRegions(ctx)
-			items := make([]map[string]attr.Value, 0, len(regions))
-			for _, region := range regions {
-				items = append(items, map[string]attr.Value{"id": types.StringValue(region.ID), "name": types.StringValue(region.Name), "public_access": types.BoolValue(region.PublicAccess)})
-			}
-			return items, err
-		},
-	}
+	return &storageRegionsDataSource{catalogBase{name: "storage_regions"}}
 }
 
 func newDatabaseEnginesDataSource() datasource.DataSource {
-	return &catalogDataSource{
-		name:        "database_engines",
-		description: "Database engines and versions brimble_database accepts.",
-		element:     types.ObjectType{AttrTypes: map[string]attr.Type{"id": types.StringType, "engine": types.StringType, "version": types.StringType}},
-		list: func(ctx context.Context, c *client.Client) ([]map[string]attr.Value, error) {
-			images, err := c.AvailableDatabases(ctx)
-			items := make([]map[string]attr.Value, 0, len(images))
-			for _, image := range images {
-				items = append(items, map[string]attr.Value{"id": types.StringValue(image.ID), "engine": types.StringValue(image.Name), "version": types.StringValue(image.Version)})
-			}
-			return items, err
-		},
-	}
+	return &databaseEnginesDataSource{catalogBase{name: "database_engines"}}
 }
 
-func (d *catalogDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+func (d *catalogBase) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_" + d.name
 }
 
-func (d *catalogDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
-	resp.Schema = schema.Schema{
-		Description: d.description,
-		Attributes: map[string]schema.Attribute{
-			"items": schema.ListAttribute{ElementType: d.element, Computed: true},
-		},
-	}
-}
-
-func (d *catalogDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, _ *datasource.ConfigureResponse) {
+func (d *catalogBase) Configure(_ context.Context, req datasource.ConfigureRequest, _ *datasource.ConfigureResponse) {
 	if c, ok := req.ProviderData.(*client.Client); ok {
 		d.client = c
 	}
 }
 
-func (d *catalogDataSource) Read(ctx context.Context, _ datasource.ReadRequest, resp *datasource.ReadResponse) {
-	items, err := d.list(ctx, d.client)
+func itemsSchema(description string, attributes map[string]schema.Attribute) schema.Schema {
+	return schema.Schema{
+		Description: description,
+		Attributes: map[string]schema.Attribute{
+			"items": schema.ListNestedAttribute{Computed: true, NestedObject: schema.NestedAttributeObject{Attributes: attributes}},
+		},
+	}
+}
+
+func (d *regionsDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = itemsSchema("Regions services and databases can run in.", map[string]schema.Attribute{
+		"id":        schema.StringAttribute{Computed: true},
+		"name":      schema.StringAttribute{Computed: true},
+		"type":      schema.StringAttribute{Computed: true},
+		"country":   schema.StringAttribute{Computed: true},
+		"available": schema.BoolAttribute{Computed: true},
+	})
+}
+
+func (d *regionsDataSource) Read(ctx context.Context, _ datasource.ReadRequest, resp *datasource.ReadResponse) {
+	regions, err := d.client.Regions(ctx)
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to read "+d.name, err.Error())
+		resp.Diagnostics.AddError("Unable to read regions", err.Error())
 		return
 	}
-	values := make([]attr.Value, 0, len(items))
-	for _, item := range items {
-		values = append(values, types.ObjectValueMust(d.element.AttrTypes, item))
+	model := regionsModel{Items: []regionItem{}}
+	for _, region := range regions {
+		model.Items = append(model.Items, regionItem{
+			ID:        types.StringValue(region.ID),
+			Name:      types.StringValue(region.Name),
+			Type:      types.StringValue(region.Type),
+			Country:   types.StringValue(region.Country),
+			Available: types.BoolValue(region.Available),
+		})
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, catalogModel{Items: types.ListValueMust(d.element, values)})...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
+}
+
+func (d *storageRegionsDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = itemsSchema("Regions buckets can be created in.", map[string]schema.Attribute{
+		"id":            schema.StringAttribute{Computed: true},
+		"name":          schema.StringAttribute{Computed: true},
+		"public_access": schema.BoolAttribute{Computed: true},
+	})
+}
+
+func (d *storageRegionsDataSource) Read(ctx context.Context, _ datasource.ReadRequest, resp *datasource.ReadResponse) {
+	regions, err := d.client.StorageRegions(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read storage_regions", err.Error())
+		return
+	}
+	model := storageRegionsModel{Items: []storageRegionItem{}}
+	for _, region := range regions {
+		model.Items = append(model.Items, storageRegionItem{
+			ID:           types.StringValue(region.ID),
+			Name:         types.StringValue(region.Name),
+			PublicAccess: types.BoolValue(region.PublicAccess),
+		})
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
+}
+
+func (d *databaseEnginesDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = itemsSchema("Database engines and versions brimble_database accepts.", map[string]schema.Attribute{
+		"id":      schema.StringAttribute{Computed: true},
+		"engine":  schema.StringAttribute{Computed: true},
+		"version": schema.StringAttribute{Computed: true},
+	})
+}
+
+func (d *databaseEnginesDataSource) Read(ctx context.Context, _ datasource.ReadRequest, resp *datasource.ReadResponse) {
+	images, err := d.client.AvailableDatabases(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read database_engines", err.Error())
+		return
+	}
+	model := databaseEnginesModel{Items: []databaseEngineItem{}}
+	for _, image := range images {
+		model.Items = append(model.Items, databaseEngineItem{
+			ID:      types.StringValue(image.ID),
+			Engine:  types.StringValue(image.Name),
+			Version: types.StringValue(image.Version),
+		})
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
 }

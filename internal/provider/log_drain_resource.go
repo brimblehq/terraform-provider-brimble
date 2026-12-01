@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -27,6 +28,8 @@ const (
 	maxDrainHeaders  = 8
 	maxDrainNameSize = 64
 )
+
+var drainSources = []string{"app", "system", "http"}
 
 type logDrainResource struct {
 	client *client.Client
@@ -124,14 +127,14 @@ func (r *logDrainResource) ValidateConfig(ctx context.Context, req resource.Vali
 		return
 	}
 	if len(config.Name.ValueString()) > maxDrainNameSize {
-		resp.Diagnostics.AddAttributeError(path.Root("name"), "Name too long", "name must be at most 64 characters.")
+		resp.Diagnostics.AddAttributeError(path.Root("name"), "Name too long", fmt.Sprintf("name must be at most %d characters.", maxDrainNameSize))
 	}
 	if len(config.Headers.Elements()) > maxDrainHeaders {
-		resp.Diagnostics.AddAttributeError(path.Root("headers"), "Too many headers", "A drain sends at most 8 headers.")
+		resp.Diagnostics.AddAttributeError(path.Root("headers"), "Too many headers", fmt.Sprintf("A drain sends at most %d headers.", maxDrainHeaders))
 	}
 	for _, source := range stringList(config.Sources) {
-		if source != "app" && source != "system" && source != "http" {
-			resp.Diagnostics.AddAttributeError(path.Root("sources"), "Unknown source", "sources must be app, system or http.")
+		if !slices.Contains(drainSources, source) {
+			resp.Diagnostics.AddAttributeError(path.Root("sources"), "Unknown source", "sources must be among "+strings.Join(drainSources, ", ")+".")
 		}
 	}
 	if config.Type.IsUnknown() {
@@ -225,7 +228,7 @@ func (r *logDrainResource) Update(ctx context.Context, req resource.UpdateReques
 			body.Headers = map[string]string{}
 		}
 	}
-	if plan.S3 != nil && (state.S3 == nil || !drainS3Equal(*plan.S3, *state.S3)) {
+	if plan.S3 != nil && (state.S3 == nil || *plan.S3 != *state.S3) {
 		keysChanged := state.S3 == nil || !plan.S3.AccessKeyID.Equal(state.S3.AccessKeyID) || !plan.S3.SecretAccessKey.Equal(state.S3.SecretAccessKey)
 		body.S3 = drainS3Request(plan.S3, keysChanged)
 	}
@@ -264,11 +267,6 @@ func stringMap(value types.Map) map[string]string {
 		items[key] = element.(types.String).ValueString()
 	}
 	return items
-}
-
-func drainS3Equal(a, b drainS3Model) bool {
-	return a.StorageBucketID.Equal(b.StorageBucketID) && a.Bucket.Equal(b.Bucket) && a.Region.Equal(b.Region) && a.Endpoint.Equal(b.Endpoint) &&
-		a.KeyPrefix.Equal(b.KeyPrefix) && a.AccessKeyID.Equal(b.AccessKeyID) && a.SecretAccessKey.Equal(b.SecretAccessKey)
 }
 
 func drainRequest(plan logDrainModel) client.LogDrainRequest {
@@ -331,19 +329,11 @@ func applyHeaderKeys(model *logDrainModel, keys []string) {
 		model.Headers = types.MapNull(types.StringType)
 		return
 	}
-	values := make(map[string]string, len(keys))
+	values := make(map[string]attr.Value, len(keys))
 	for _, key := range keys {
-		values[key] = known[key]
+		values[key] = types.StringValue(known[key])
 	}
-	model.Headers = stringMapValue(values)
-}
-
-func stringMapValue(items map[string]string) types.Map {
-	values := make(map[string]attr.Value, len(items))
-	for key, item := range items {
-		values[key] = types.StringValue(item)
-	}
-	return types.MapValueMust(types.StringType, values)
+	model.Headers = types.MapValueMust(types.StringType, values)
 }
 
 func applyDrainS3(model *logDrainModel, s3 *client.DrainS3) {
@@ -351,7 +341,7 @@ func applyDrainS3(model *logDrainModel, s3 *client.DrainS3) {
 		model.S3 = nil
 		return
 	}
-	current := drainS3Model{AccessKeyID: types.StringNull(), SecretAccessKey: types.StringNull()}
+	var current drainS3Model
 	if model.S3 != nil {
 		current = *model.S3
 	}
