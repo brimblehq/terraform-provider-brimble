@@ -22,37 +22,42 @@ type RegistryCredentials struct {
 }
 
 type CreateProjectRequest struct {
-	Name                string               `json:"name"`
-	Type                string               `json:"type"`
-	Git                 string               `json:"git"`
-	Framework           string               `json:"framework,omitempty"`
-	ServiceType         string               `json:"serviceType"`
-	Repo                Repository           `json:"repo"`
-	InstallationID      string               `json:"installationId,omitempty"`
-	RegistryCredentials *RegistryCredentials `json:"registry_credentials,omitempty"`
-	Configurations      Compute              `json:"configurations"`
-	Environments        []NamedValue         `json:"environments,omitempty"`
-	EnvironmentID       string               `json:"environmentId"`
-	TeamID              string               `json:"teamId,omitempty"`
-	Deploy              bool                 `json:"deploy"`
-	RootDirectory       *string              `json:"rootDirectory,omitempty"`
-	InstallCommand      *string              `json:"installCommand,omitempty"`
-	BuildCommand        *string              `json:"buildCommand,omitempty"`
-	OutputDirectory     *string              `json:"outputDirectory,omitempty"`
-	StartCommand        *string              `json:"startCommand,omitempty"`
-	PreStartCommand     *string              `json:"preStartCommand,omitempty"`
-	Dockerfile          *string              `json:"dockerfile,omitempty"`
-	WatchPaths          []string             `json:"watchPaths,omitempty"`
-	HealthCheckPath     *string              `json:"healthCheckPath,omitempty"`
-	VolumeID            string               `json:"volumeId,omitempty"`
-	MountPath           string               `json:"mountPath,omitempty"`
-	DiskSize            *int64               `json:"diskSize,omitempty"`
-	AutoscalingGroup    string               `json:"autoscalingGroup,omitempty"`
-	CronEnabled         *bool                `json:"cronEnabled,omitempty"`
-	CronExpression      *string              `json:"cronExpression,omitempty"`
-	CronTimezone        *string              `json:"cronTimezone,omitempty"`
-	CronCommand         *string              `json:"cronCommand,omitempty"`
-	Public              *bool                `json:"public,omitempty"`
+	Name                  string               `json:"name"`
+	Type                  string               `json:"type"`
+	Git                   string               `json:"git"`
+	Framework             string               `json:"framework,omitempty"`
+	ServiceType           string               `json:"serviceType"`
+	Repo                  Repository           `json:"repo"`
+	InstallationID        string               `json:"installationId,omitempty"`
+	RegistryCredentials   *RegistryCredentials `json:"registry_credentials,omitempty"`
+	Configurations        Compute              `json:"configurations"`
+	Environments          []NamedValue         `json:"environments,omitempty"`
+	EnvironmentID         string               `json:"environmentId"`
+	TeamID                string               `json:"teamId,omitempty"`
+	Deploy                bool                 `json:"deploy"`
+	RootDirectory         *string              `json:"rootDirectory,omitempty"`
+	InstallCommand        *string              `json:"installCommand,omitempty"`
+	BuildCommand          *string              `json:"buildCommand,omitempty"`
+	OutputDirectory       *string              `json:"outputDirectory,omitempty"`
+	StartCommand          *string              `json:"startCommand,omitempty"`
+	PreStartCommand       *string              `json:"preStartCommand,omitempty"`
+	Dockerfile            *string              `json:"dockerfile,omitempty"`
+	WatchPaths            []string             `json:"watchPaths,omitempty"`
+	HealthCheckPath       *string              `json:"healthCheckPath,omitempty"`
+	VolumeID              string               `json:"volumeId,omitempty"`
+	MountPath             string               `json:"mountPath,omitempty"`
+	DiskSize              *int64               `json:"diskSize,omitempty"`
+	AutoscalingGroup      string               `json:"autoscalingGroup,omitempty"`
+	CronEnabled           *bool                `json:"cronEnabled,omitempty"`
+	CronExpression        *string              `json:"cronExpression,omitempty"`
+	CronTimezone          *string              `json:"cronTimezone,omitempty"`
+	CronCommand           *string              `json:"cronCommand,omitempty"`
+	CronTimeoutSeconds    *int64               `json:"cronTimeoutSeconds,omitempty"`
+	CronRetries           *int64               `json:"cronRetries,omitempty"`
+	CronRetryDelaySeconds *int64               `json:"cronRetryDelaySeconds,omitempty"`
+	CronRetryBackoff      *string              `json:"cronRetryBackoff,omitempty"`
+	CronSkipIfRunning     *bool                `json:"cronSkipIfRunning,omitempty"`
+	Public                *bool                `json:"public,omitempty"`
 }
 
 type CreatedProject struct {
@@ -97,63 +102,73 @@ type ProjectRepo struct {
 }
 
 type ProjectSettings struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	ServiceType       string   `json:"serviceType"`
-	Image             string   `json:"image"`
-	Branch            string   `json:"branch"`
-	RootDirectory     string   `json:"rootDirectory"`
-	InstallCommand    string   `json:"installCommand"`
-	BuildCommand      string   `json:"buildCommand"`
-	OutputDirectory   string   `json:"outputDirectory"`
-	StartCommand      string   `json:"startCommand"`
-	PreStartCommand   string   `json:"preStartCommand"`
-	Dockerfile        string   `json:"dockerfile"`
-	WatchPaths        []string `json:"watchPaths"`
-	HealthCheckPath   string   `json:"healthCheckPath"`
-	Port              *int64   `json:"port"`
-	Configurations    Compute  `json:"configurations"`
-	CronEnabled       bool     `json:"cronEnabled"`
-	CronExpression    string   `json:"cronExpression"`
-	CronTimezone      string   `json:"cronTimezone"`
-	CronCommand       string   `json:"cronCommand"`
-	Public            *bool    `json:"public"`
-	HTTP2             bool     `json:"http2"`
-	BuildCacheEnabled bool     `json:"buildCacheEnabled"`
-	BuildHealthCheck  *bool    `json:"buildHealthCheck"`
-	AutoscalingGroup  string   `json:"autoscalingGroup"`
-	AlertingEnabled   *bool    `json:"alertingEnabled"`
+	ID                    string   `json:"id"`
+	Name                  string   `json:"name"`
+	ServiceType           string   `json:"serviceType"`
+	Image                 string   `json:"image"`
+	Branch                string   `json:"branch"`
+	RootDirectory         string   `json:"rootDirectory"`
+	InstallCommand        string   `json:"installCommand"`
+	BuildCommand          string   `json:"buildCommand"`
+	OutputDirectory       string   `json:"outputDirectory"`
+	StartCommand          string   `json:"startCommand"`
+	PreStartCommand       string   `json:"preStartCommand"`
+	Dockerfile            string   `json:"dockerfile"`
+	WatchPaths            []string `json:"watchPaths"`
+	HealthCheckPath       string   `json:"healthCheckPath"`
+	Port                  *int64   `json:"port"`
+	Configurations        Compute  `json:"configurations"`
+	CronEnabled           bool     `json:"cronEnabled"`
+	CronExpression        string   `json:"cronExpression"`
+	CronTimezone          string   `json:"cronTimezone"`
+	CronCommand           string   `json:"cronCommand"`
+	CronTimeoutSeconds    *int64   `json:"cronTimeoutSeconds"`
+	CronRetries           int64    `json:"cronRetries"`
+	CronRetryDelaySeconds int64    `json:"cronRetryDelaySeconds"`
+	CronRetryBackoff      string   `json:"cronRetryBackoff"`
+	CronSkipIfRunning     *bool    `json:"cronSkipIfRunning"`
+	Public                *bool    `json:"public"`
+	HTTP2                 bool     `json:"http2"`
+	BuildCacheEnabled     bool     `json:"buildCacheEnabled"`
+	BuildHealthCheck      *bool    `json:"buildHealthCheck"`
+	AutoscalingGroup      string   `json:"autoscalingGroup"`
+	AlertingEnabled       *bool    `json:"alertingEnabled"`
 }
 
 type UpdateSettingsRequest struct {
-	Name              *string  `json:"name,omitempty"`
-	ServiceType       *string  `json:"serviceType,omitempty"`
-	Image             *string  `json:"image,omitempty"`
-	Branch            *string  `json:"branch,omitempty"`
-	RootDirectory     *string  `json:"rootDirectory,omitempty"`
-	InstallCommand    *string  `json:"installCommand,omitempty"`
-	BuildCommand      *string  `json:"buildCommand,omitempty"`
-	OutputDirectory   *string  `json:"outputDirectory,omitempty"`
-	StartCommand      *string  `json:"startCommand,omitempty"`
-	PreStartCommand   *string  `json:"preStartCommand,omitempty"`
-	Dockerfile        *string  `json:"dockerfile,omitempty"`
-	WatchPaths        []string `json:"watchPaths,omitzero"`
-	HealthCheckPath   *string  `json:"healthCheckPath,omitempty"`
-	Port              *int64   `json:"port,omitempty"`
-	Configurations    *Compute `json:"configurations,omitempty"`
-	CronEnabled       *bool    `json:"cronEnabled,omitempty"`
-	CronExpression    *string  `json:"cronExpression,omitempty"`
-	CronTimezone      *string  `json:"cronTimezone,omitempty"`
-	CronCommand       *string  `json:"cronCommand,omitempty"`
-	Public            *bool    `json:"public,omitempty"`
-	HTTP2             *bool    `json:"http2,omitempty"`
-	BuildCacheEnabled *bool    `json:"buildCacheEnabled,omitempty"`
-	BuildHealthCheck  *bool    `json:"buildHealthCheck,omitempty"`
-	VolumeID          *string  `json:"volumeId,omitempty"`
-	MountPath         *string  `json:"mountPath,omitempty"`
-	DiskSize          *int64   `json:"diskSize,omitempty"`
-	AutoscalingGroup  *string  `json:"autoscalingGroup,omitempty"`
-	Deploy            bool     `json:"deploy"`
+	Name                  *string       `json:"name,omitempty"`
+	ServiceType           *string       `json:"serviceType,omitempty"`
+	Image                 *string       `json:"image,omitempty"`
+	Branch                *string       `json:"branch,omitempty"`
+	RootDirectory         *string       `json:"rootDirectory,omitempty"`
+	InstallCommand        *string       `json:"installCommand,omitempty"`
+	BuildCommand          *string       `json:"buildCommand,omitempty"`
+	OutputDirectory       *string       `json:"outputDirectory,omitempty"`
+	StartCommand          *string       `json:"startCommand,omitempty"`
+	PreStartCommand       *string       `json:"preStartCommand,omitempty"`
+	Dockerfile            *string       `json:"dockerfile,omitempty"`
+	WatchPaths            []string      `json:"watchPaths,omitzero"`
+	HealthCheckPath       *string       `json:"healthCheckPath,omitempty"`
+	Port                  *int64        `json:"port,omitempty"`
+	Configurations        *Compute      `json:"configurations,omitempty"`
+	CronEnabled           *bool         `json:"cronEnabled,omitempty"`
+	CronExpression        *string       `json:"cronExpression,omitempty"`
+	CronTimezone          *string       `json:"cronTimezone,omitempty"`
+	CronCommand           *string       `json:"cronCommand,omitempty"`
+	CronTimeoutSeconds    NullableInt64 `json:"cronTimeoutSeconds,omitzero"`
+	CronRetries           *int64        `json:"cronRetries,omitempty"`
+	CronRetryDelaySeconds *int64        `json:"cronRetryDelaySeconds,omitempty"`
+	CronRetryBackoff      *string       `json:"cronRetryBackoff,omitempty"`
+	CronSkipIfRunning     *bool         `json:"cronSkipIfRunning,omitempty"`
+	Public                *bool         `json:"public,omitempty"`
+	HTTP2                 *bool         `json:"http2,omitempty"`
+	BuildCacheEnabled     *bool         `json:"buildCacheEnabled,omitempty"`
+	BuildHealthCheck      *bool         `json:"buildHealthCheck,omitempty"`
+	VolumeID              *string       `json:"volumeId,omitempty"`
+	MountPath             *string       `json:"mountPath,omitempty"`
+	DiskSize              *int64        `json:"diskSize,omitempty"`
+	AutoscalingGroup      *string       `json:"autoscalingGroup,omitempty"`
+	Deploy                bool          `json:"deploy"`
 }
 
 type SettingsUpdate struct {
@@ -373,4 +388,24 @@ type StorageRegionList struct {
 
 type decryptRequest struct {
 	Environments []NamedValue `json:"environments"`
+}
+
+// NullableInt64 is sent as null when Value is nil, and left out of the request when Set is false.
+type NullableInt64 struct {
+	Set   bool
+	Value *int64
+}
+
+func (n NullableInt64) IsZero() bool { return !n.Set }
+
+func (n NullableInt64) MarshalJSON() ([]byte, error) {
+	if n.Value == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(*n.Value)
+}
+
+func (n *NullableInt64) UnmarshalJSON(data []byte) error {
+	n.Set = true
+	return json.Unmarshal(data, &n.Value)
 }

@@ -1083,6 +1083,15 @@ func (f *fakeCore) createProject(w http.ResponseWriter, r *http.Request) {
 		settings.CronExpression = valueOf(body.CronExpression)
 		settings.CronTimezone = valueOf(body.CronTimezone)
 		settings.CronCommand = valueOf(body.CronCommand)
+		settings.CronTimeoutSeconds = body.CronTimeoutSeconds
+		if body.CronRetries != nil {
+			settings.CronRetries = *body.CronRetries
+		}
+		if body.CronRetryDelaySeconds != nil {
+			settings.CronRetryDelaySeconds = *body.CronRetryDelaySeconds
+		}
+		settings.CronRetryBackoff = valueOf(body.CronRetryBackoff)
+		settings.CronSkipIfRunning = body.CronSkipIfRunning
 	}
 	settings.AutoscalingGroup = body.AutoscalingGroup
 	project := &fakeProject{environmentID: body.EnvironmentID, settings: settings}
@@ -1132,6 +1141,19 @@ func (f *fakeCore) applySettings(project *fakeProject, update client.UpdateSetti
 	setString(&settings.CronTimezone, update.CronTimezone)
 	setString(&settings.CronCommand, update.CronCommand)
 	setBool(&settings.CronEnabled, update.CronEnabled)
+	if update.CronTimeoutSeconds.Set {
+		settings.CronTimeoutSeconds = update.CronTimeoutSeconds.Value
+	}
+	if update.CronRetries != nil {
+		settings.CronRetries = *update.CronRetries
+	}
+	if update.CronRetryDelaySeconds != nil {
+		settings.CronRetryDelaySeconds = *update.CronRetryDelaySeconds
+	}
+	setString(&settings.CronRetryBackoff, update.CronRetryBackoff)
+	if update.CronSkipIfRunning != nil {
+		settings.CronSkipIfRunning = update.CronSkipIfRunning
+	}
 	setBool(&settings.HTTP2, update.HTTP2)
 	setBool(&settings.BuildCacheEnabled, update.BuildCacheEnabled)
 	if update.Public != nil {
