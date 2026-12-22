@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/float64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
@@ -71,10 +72,22 @@ type persistentDiskModel struct {
 	MountPath types.String `tfsdk:"mount_path"`
 }
 
+const (
+	defaultCronRetries           int64 = 0
+	defaultCronRetryDelaySeconds int64 = 30
+	defaultCronRetryBackoff            = "fixed"
+)
+
 type cronModel struct {
 	Expression types.String `tfsdk:"expression"`
 	Timezone   types.String `tfsdk:"timezone"`
 	Command    types.String `tfsdk:"command"`
+
+	TimeoutSeconds    types.Int64  `tfsdk:"timeout_seconds"`
+	Retries           types.Int64  `tfsdk:"retries"`
+	RetryDelaySeconds types.Int64  `tfsdk:"retry_delay_seconds"`
+	RetryBackoff      types.String `tfsdk:"retry_backoff"`
+	SkipIfRunning     types.Bool   `tfsdk:"skip_if_running"`
 }
 
 type serviceModel struct {
@@ -245,6 +258,34 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 					"expression": schema.StringAttribute{Description: "Cron expression, 5 or 6 fields.", Required: true},
 					"timezone":   schema.StringAttribute{Description: "IANA timezone the expression runs in, such as UTC.", Required: true},
 					"command":    schema.StringAttribute{Description: "Command to run on each tick. Required for web services; workers run their start command when left out.", Optional: true},
+					"timeout_seconds": schema.Int64Attribute{
+						Description: "Stop a run after this many seconds, from 1 to 86400. When left out, a worker run is stopped just before the next one is due and a web service run has no limit.",
+						Optional:    true,
+					},
+					"retries": schema.Int64Attribute{
+						Description: "Times to retry a run that fails, from 0 to 10. A web service cron also retries a run that times out. Default 0.",
+						Optional:    true,
+						Computed:    true,
+						Default:     int64default.StaticInt64(defaultCronRetries),
+					},
+					"retry_delay_seconds": schema.Int64Attribute{
+						Description: "Seconds to wait before the first retry, from 1 to 3600. Default 30.",
+						Optional:    true,
+						Computed:    true,
+						Default:     int64default.StaticInt64(defaultCronRetryDelaySeconds),
+					},
+					"retry_backoff": schema.StringAttribute{
+						Description: "`fixed` waits the same delay before every retry. `exponential` doubles it each time, up to one hour. Default `fixed`.",
+						Optional:    true,
+						Computed:    true,
+						Default:     stringdefault.StaticString(defaultCronRetryBackoff),
+					},
+					"skip_if_running": schema.BoolAttribute{
+						Description: "Skip a scheduled run while the previous one is still running. A run includes its retries. Default true.",
+						Optional:    true,
+						Computed:    true,
+						Default:     booldefault.StaticBool(true),
+					},
 				},
 			},
 			"public":             optionalComputedBool("Accept traffic from the internet."),
@@ -574,6 +615,12 @@ func (r *serviceResource) refresh(ctx context.Context, model *serviceModel) erro
 			Expression: types.StringValue(settings.CronExpression),
 			Timezone:   types.StringValue(settings.CronTimezone),
 			Command:    optionalString(settings.CronCommand),
+
+			TimeoutSeconds:    types.Int64PointerValue(settings.CronTimeoutSeconds),
+			Retries:           types.Int64Value(settings.CronRetries),
+			RetryDelaySeconds: types.Int64Value(cronRetryDelaySeconds(settings)),
+			RetryBackoff:      types.StringValue(cronRetryBackoff(settings)),
+			SkipIfRunning:     types.BoolValue(cronSkipIfRunning(settings)),
 		}
 	}
 	return nil
@@ -666,6 +713,27 @@ func floatOr(value types.Float64, fallback float64) float64 {
 	return value.ValueFloat64()
 }
 
+func cronRetryDelaySeconds(settings client.ProjectSettings) int64 {
+	if settings.CronRetryDelaySeconds > 0 {
+		return settings.CronRetryDelaySeconds
+	}
+	return defaultCronRetryDelaySeconds
+}
+
+func cronRetryBackoff(settings client.ProjectSettings) string {
+	if settings.CronRetryBackoff != "" {
+		return settings.CronRetryBackoff
+	}
+	return defaultCronRetryBackoff
+}
+
+func cronSkipIfRunning(settings client.ProjectSettings) bool {
+	if settings.CronSkipIfRunning == nil {
+		return true
+	}
+	return *settings.CronSkipIfRunning
+}
+
 func knownString(value types.String) *string {
 	if value.IsUnknown() {
 		return nil
@@ -728,6 +796,11 @@ func createProjectRequest(plan serviceModel) client.CreateProjectRequest {
 		req.CronExpression = plan.Cron.Expression.ValueStringPointer()
 		req.CronTimezone = plan.Cron.Timezone.ValueStringPointer()
 		req.CronCommand = knownString(plan.Cron.Command)
+		req.CronTimeoutSeconds = plan.Cron.TimeoutSeconds.ValueInt64Pointer()
+		req.CronRetries = plan.Cron.Retries.ValueInt64Pointer()
+		req.CronRetryDelaySeconds = plan.Cron.RetryDelaySeconds.ValueInt64Pointer()
+		req.CronRetryBackoff = plan.Cron.RetryBackoff.ValueStringPointer()
+		req.CronSkipIfRunning = plan.Cron.SkipIfRunning.ValueBoolPointer()
 	}
 	if plan.Repository != nil {
 		git := plan.Repository.Git.ValueString()
@@ -806,6 +879,11 @@ func settingsUpdate(plan, state serviceModel) client.UpdateSettingsRequest {
 		update.CronTimezone = plan.Cron.Timezone.ValueStringPointer()
 		command := plan.Cron.Command.ValueString()
 		update.CronCommand = &command
+		update.CronTimeoutSeconds = client.NullableInt64{Set: true, Value: plan.Cron.TimeoutSeconds.ValueInt64Pointer()}
+		update.CronRetries = plan.Cron.Retries.ValueInt64Pointer()
+		update.CronRetryDelaySeconds = plan.Cron.RetryDelaySeconds.ValueInt64Pointer()
+		update.CronRetryBackoff = plan.Cron.RetryBackoff.ValueStringPointer()
+		update.CronSkipIfRunning = plan.Cron.SkipIfRunning.ValueBoolPointer()
 	}
 	if plan.Cron == nil && state.Cron != nil {
 		disabled := false

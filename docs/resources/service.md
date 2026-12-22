@@ -117,6 +117,11 @@ Required:
 Optional:
 
 - `command` (String) Command to run on each tick. Required for web services; workers run their start command when left out.
+- `retries` (Number) Times to retry a run that fails, from 0 to 10. A web service cron also retries a run that times out. Default 0.
+- `retry_backoff` (String) `fixed` waits the same delay before every retry. `exponential` doubles it each time, up to one hour. Default `fixed`.
+- `retry_delay_seconds` (Number) Seconds to wait before the first retry, from 1 to 3600. Default 30.
+- `skip_if_running` (Boolean) Skip a scheduled run while the previous one is still running. A run includes its retries. Default true.
+- `timeout_seconds` (Number) Stop a run after this many seconds, from 1 to 86400. When left out, a worker run is stopped just before the next one is due and a web service run has no limit.
 
 
 <a id="nestedatt--persistent_disk"></a>

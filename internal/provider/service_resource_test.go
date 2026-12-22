@@ -110,6 +110,75 @@ func TestImageServiceLifecycle(t *testing.T) {
 	}
 }
 
+func TestServiceCronRunSettings(t *testing.T) {
+	core := newFakeCore(t)
+	worker := func(cron string) string {
+		return core.config(serviceEnvironment + `
+resource "brimble_service" "worker" {
+  name           = "jobs"
+  environment_id = brimble_environment.production.id
+  region         = "region-1"
+  type           = "worker"
+  repository = {
+    git             = "GITHUB"
+    name            = "acme/jobs"
+    branch          = "main"
+    installation_id = "42"
+  }
+` + cron + `
+}`)
+	}
+	defaults := `
+  cron = {
+    expression = "0 * * * *"
+    timezone   = "UTC"
+  }`
+	tuned := `
+  cron = {
+    expression          = "0 * * * *"
+    timezone            = "UTC"
+    timeout_seconds     = 600
+    retries             = 3
+    retry_delay_seconds = 45
+    retry_backoff       = "exponential"
+    skip_if_running     = false
+  }`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: worker(defaults),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("brimble_service.worker", "cron.timeout_seconds"),
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.retries", "0"),
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.retry_delay_seconds", "30"),
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.retry_backoff", "fixed"),
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.skip_if_running", "true"),
+				),
+			},
+			{
+				Config: worker(tuned),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.timeout_seconds", "600"),
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.retries", "3"),
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.retry_delay_seconds", "45"),
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.retry_backoff", "exponential"),
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.skip_if_running", "false"),
+				),
+			},
+			{
+				Config: worker(defaults),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("brimble_service.worker", "cron.timeout_seconds"),
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.retries", "0"),
+					resource.TestCheckResourceAttr("brimble_service.worker", "cron.skip_if_running", "true"),
+				),
+			},
+		},
+	})
+}
+
 func TestRepositoryServiceWithCron(t *testing.T) {
 	core := newFakeCore(t)
 	repositoryService := func(branch, cron string) string {
