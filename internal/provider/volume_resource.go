@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -20,9 +21,14 @@ import (
 )
 
 const (
-	minVolumeSize     = 10
-	maxVolumeSize     = 50
-	defaultVolumeType = "web"
+	minVolumeSize            = 10
+	maxVolumeSize            = 50
+	defaultVolumeType        = "web"
+	lastHourOfDay            = 23
+	minSnapshotRetentionDays = 1
+	maxSnapshotRetentionDays = 30
+	defaultSnapshotHour      = 0
+	defaultSnapshotRetention = 7
 )
 
 var volumeTypes = []string{defaultVolumeType, "database", "sandbox"}
@@ -34,12 +40,18 @@ type volumeResource struct {
 }
 
 type volumeModel struct {
-	ID                types.String `tfsdk:"id"`
-	Name              types.String `tfsdk:"name"`
-	Size              types.Int64  `tfsdk:"size"`
-	Region            types.String `tfsdk:"region"`
-	Type              types.String `tfsdk:"type"`
-	AttachedProjectID types.String `tfsdk:"attached_project_id"`
+	ID                types.String                 `tfsdk:"id"`
+	Name              types.String                 `tfsdk:"name"`
+	Size              types.Int64                  `tfsdk:"size"`
+	Region            types.String                 `tfsdk:"region"`
+	Type              types.String                 `tfsdk:"type"`
+	AttachedProjectID types.String                 `tfsdk:"attached_project_id"`
+	SnapshotSchedule  *volumeSnapshotScheduleModel `tfsdk:"snapshot_schedule"`
+}
+
+type volumeSnapshotScheduleModel struct {
+	HourUTC       types.Int64 `tfsdk:"hour_utc"`
+	RetentionDays types.Int64 `tfsdk:"retention_days"`
 }
 
 func newVolumeResource() resource.Resource {
@@ -53,7 +65,7 @@ func (r *volumeResource) Metadata(_ context.Context, req resource.MetadataReques
 func (r *volumeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		Description: "A persistent disk. Attach it to a service with the service's volume block. A volume can't be resized or deleted while attached.",
+		Description: "A persistent disk. Attach it to a service with the service's volume block. A volume can't be resized or deleted while attached. Only its snapshot schedule can be changed in place.",
 		Attributes: map[string]schema.Attribute{
 			"id":     schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"name":   schema.StringAttribute{Description: "Lowercase letters, digits and dashes, up to 40. Changing it replaces the volume.", Required: true, PlanModifiers: replace},
@@ -67,6 +79,24 @@ func (r *volumeResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				PlanModifiers: replace,
 			},
 			"attached_project_id": schema.StringAttribute{Description: "ID of the service the volume is attached to.", Computed: true},
+			"snapshot_schedule": schema.SingleNestedAttribute{
+				Description: "Takes a snapshot of the volume every day and deletes each one when its retention is up. Remove the block to turn the schedule off; snapshots it already took are kept until they expire. Needs a plan with volume snapshots. A volume that still has snapshots can't be deleted.",
+				Optional:    true,
+				Attributes: map[string]schema.Attribute{
+					"hour_utc": schema.Int64Attribute{
+						Description: "Hour of the day, in UTC, the snapshot is taken. 0 to 23.",
+						Optional:    true,
+						Computed:    true,
+						Default:     int64default.StaticInt64(defaultSnapshotHour),
+					},
+					"retention_days": schema.Int64Attribute{
+						Description: "Days each scheduled snapshot is kept. 1 to 30. Lowering it can delete existing scheduled snapshots within the hour.",
+						Optional:    true,
+						Computed:    true,
+						Default:     int64default.StaticInt64(defaultSnapshotRetention),
+					},
+				},
+			},
 		},
 	}
 }
@@ -92,6 +122,16 @@ func (r *volumeResource) ValidateConfig(ctx context.Context, req resource.Valida
 	if !config.Type.IsNull() && !config.Type.IsUnknown() && !slices.Contains(volumeTypes, config.Type.ValueString()) {
 		resp.Diagnostics.AddAttributeError(path.Root("type"), "Unknown volume type", "type must be one of "+strings.Join(volumeTypes, ", ")+".")
 	}
+	if config.SnapshotSchedule == nil {
+		return
+	}
+	schedule := path.Root("snapshot_schedule")
+	if hour := config.SnapshotSchedule.HourUTC; !hour.IsNull() && !hour.IsUnknown() && (hour.ValueInt64() < 0 || hour.ValueInt64() > lastHourOfDay) {
+		resp.Diagnostics.AddAttributeError(schedule.AtName("hour_utc"), "Invalid snapshot hour", fmt.Sprintf("hour_utc must be between 0 and %d.", lastHourOfDay))
+	}
+	if days := config.SnapshotSchedule.RetentionDays; !days.IsNull() && !days.IsUnknown() && (days.ValueInt64() < minSnapshotRetentionDays || days.ValueInt64() > maxSnapshotRetentionDays) {
+		resp.Diagnostics.AddAttributeError(schedule.AtName("retention_days"), "Invalid snapshot retention", fmt.Sprintf("retention_days must be between %d and %d.", minSnapshotRetentionDays, maxSnapshotRetentionDays))
+	}
 }
 
 func (r *volumeResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -113,6 +153,43 @@ func (r *volumeResource) Create(ctx context.Context, req resource.CreateRequest,
 	}
 	applyVolume(&plan, volume)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	if plan.SnapshotSchedule == nil {
+		return
+	}
+	if err := r.saveSnapshotSchedule(ctx, plan); err != nil {
+		resp.Diagnostics.AddError("Unable to set the volume's snapshot schedule", err.Error())
+	}
+}
+
+func (r *volumeResource) saveSnapshotSchedule(ctx context.Context, model volumeModel) error {
+	schedule := client.VolumeSnapshotSchedule{}
+	if model.SnapshotSchedule != nil {
+		schedule = client.VolumeSnapshotSchedule{
+			Enabled:       true,
+			HourUTC:       model.SnapshotSchedule.HourUTC.ValueInt64(),
+			RetentionDays: model.SnapshotSchedule.RetentionDays.ValueInt64(),
+		}
+	}
+	return r.client.SetVolumeSnapshotSchedule(ctx, model.ID.ValueString(), schedule)
+}
+
+func (r *volumeResource) readSnapshotSchedule(ctx context.Context, model *volumeModel) error {
+	if model.SnapshotSchedule == nil {
+		return nil
+	}
+	schedule, err := r.client.GetVolumeSnapshotSchedule(ctx, model.ID.ValueString())
+	if err != nil {
+		return err
+	}
+	if !schedule.Enabled {
+		model.SnapshotSchedule = nil
+		return nil
+	}
+	model.SnapshotSchedule = &volumeSnapshotScheduleModel{
+		HourUTC:       types.Int64Value(schedule.HourUTC),
+		RetentionDays: types.Int64Value(schedule.RetentionDays),
+	}
+	return nil
 }
 
 func (r *volumeResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -132,11 +209,31 @@ func (r *volumeResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 	applyVolume(&state, volume)
+	if err := r.readSnapshotSchedule(ctx, &state); err != nil {
+		resp.Diagnostics.AddError("Unable to read the volume's snapshot schedule", err.Error())
+		return
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
-func (r *volumeResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	resp.Diagnostics.AddError("Volumes can't be changed", "Every attribute of a volume replaces it.")
+func (r *volumeResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan volumeModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if err := r.saveSnapshotSchedule(ctx, plan); err != nil {
+		resp.Diagnostics.AddError("Unable to update the volume's snapshot schedule", err.Error())
+		return
+	}
+	volume, err := r.client.GetVolume(ctx, plan.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read volume", err.Error())
+		return
+	}
+	applyVolume(&plan, volume)
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
 func (r *volumeResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

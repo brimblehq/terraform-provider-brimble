@@ -2,6 +2,11 @@ resource "brimble_volume" "data" {
   name   = "web-data"
   size   = 20
   region = local.web_region
+
+  snapshot_schedule = {
+    hour_utc       = 3
+    retention_days = 7
+  }
 }
 
 resource "brimble_service" "web" {
