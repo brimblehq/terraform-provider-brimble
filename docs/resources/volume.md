@@ -3,12 +3,12 @@
 page_title: "brimble_volume Resource - brimble"
 subcategory: ""
 description: |-
-  A persistent disk. Attach it to a service with the service's volume block. A volume can't be resized or deleted while attached.
+  A persistent disk. Attach it to a service with the service's volume block. A volume can't be resized or deleted while attached. Only its snapshot schedule can be changed in place.
 ---
 
 # brimble_volume (Resource)
 
-A persistent disk. Attach it to a service with the service's volume block. A volume can't be resized or deleted while attached.
+A persistent disk. Attach it to a service with the service's volume block. A volume can't be resized or deleted while attached. Only its snapshot schedule can be changed in place.
 
 ## Example Usage
 
@@ -17,6 +17,11 @@ resource "brimble_volume" "data" {
   name   = "web-data"
   size   = 20
   region = local.web_region
+
+  snapshot_schedule = {
+    hour_utc       = 3
+    retention_days = 7
+  }
 }
 
 resource "brimble_service" "web" {
@@ -43,12 +48,21 @@ resource "brimble_service" "web" {
 
 ### Optional
 
+- `snapshot_schedule` (Attributes) Takes a snapshot of the volume every day and deletes each one when its retention is up. Remove the block to turn the schedule off; snapshots it already took are kept until they expire. Needs a plan with volume snapshots. A volume that still has snapshots can't be deleted. (see [below for nested schema](#nestedatt--snapshot_schedule))
 - `type` (String) web, database or sandbox. Changing it replaces the volume.
 
 ### Read-Only
 
 - `attached_project_id` (String) ID of the service the volume is attached to.
 - `id` (String) The ID of this resource.
+
+<a id="nestedatt--snapshot_schedule"></a>
+### Nested Schema for `snapshot_schedule`
+
+Optional:
+
+- `hour_utc` (Number) Hour of the day, in UTC, the snapshot is taken. 0 to 23.
+- `retention_days` (Number) Days each scheduled snapshot is kept. 1 to 30. Lowering it can delete existing scheduled snapshots within the hour.
 
 ## Import
 

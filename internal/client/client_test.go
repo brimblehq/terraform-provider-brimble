@@ -378,6 +378,25 @@ func TestVolumeEndpoints(t *testing.T) {
 	}
 }
 
+func TestVolumeSnapshotScheduleEndpoints(t *testing.T) {
+	c, recorded := testServer(t, map[string]string{
+		"GET /v1/volumes/v1/snapshot-schedule":   `{"message":"ok","data":{"enabled":true,"hour_utc":3,"retention_days":14}}`,
+		"PATCH /v1/volumes/v1/snapshot-schedule": `{"message":"ok","data":{"enabled":true,"hour_utc":5,"retention_days":7}}`,
+	})
+	ctx := context.Background()
+
+	schedule, err := c.GetVolumeSnapshotSchedule(ctx, "v1")
+	if err != nil || !schedule.Enabled || schedule.HourUTC != 3 || schedule.RetentionDays != 14 {
+		t.Fatalf("schedule = %+v, %v", schedule, err)
+	}
+	if err := c.SetVolumeSnapshotSchedule(ctx, "v1", VolumeSnapshotSchedule{Enabled: true, HourUTC: 5, RetentionDays: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if body := sent(t, recorded, "PATCH /v1/volumes/v1/snapshot-schedule").Body; body != `{"enabled":true,"hour_utc":5,"retention_days":7}` {
+		t.Fatalf("schedule body = %s", body)
+	}
+}
+
 func TestAutoscalingAndAlertEndpoints(t *testing.T) {
 	c, recorded := testServer(t, map[string]string{
 		"POST /v1/autoscaling":                  `{"message":"ok","data":{"_id":"g1","name":"web","active":true,"max_cpu":70}}`,

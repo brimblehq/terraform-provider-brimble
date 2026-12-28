@@ -9,6 +9,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/brimblehq/terraform-provider-brimble/internal/client"
 )
 
 func volume(attributes string) string {
@@ -297,4 +299,131 @@ func TestVolumeAttachedElsewhereCanNotBeDeleted(t *testing.T) {
 			},
 		},
 	})
+}
+
+func volumeSchedule(core *fakeCore) client.VolumeSnapshotSchedule {
+	core.mu.Lock()
+	defer core.mu.Unlock()
+	for id, volume := range core.volumes {
+		if volume.Name == "data" {
+			return core.snapshotSchedules[id]
+		}
+	}
+	return client.VolumeSnapshotSchedule{}
+}
+
+func expectVolumeSchedule(core *fakeCore, want client.VolumeSnapshotSchedule) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		if got := volumeSchedule(core); got != want {
+			return fmt.Errorf("snapshot schedule = %+v, want %+v", got, want)
+		}
+		return nil
+	}
+}
+
+func TestVolumeSnapshotSchedule(t *testing.T) {
+	core := newFakeCore(t)
+	daily := volume("  snapshot_schedule = {}")
+	nightly := volume("  snapshot_schedule = { hour_utc = 3, retention_days = 14 }")
+	update := plancheck.ExpectResourceAction("brimble_volume.data", plancheck.ResourceActionUpdate)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: core.config(daily),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("brimble_volume.data", "snapshot_schedule.hour_utc", "0"),
+					resource.TestCheckResourceAttr("brimble_volume.data", "snapshot_schedule.retention_days", "7"),
+					expectVolumeSchedule(core, client.VolumeSnapshotSchedule{Enabled: true, HourUTC: 0, RetentionDays: 7}),
+				),
+			},
+			{
+				Config:           core.config(nightly),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{update}},
+				Check:            expectVolumeSchedule(core, client.VolumeSnapshotSchedule{Enabled: true, HourUTC: 3, RetentionDays: 14}),
+			},
+			{
+				ResourceName:            "brimble_volume.data",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"snapshot_schedule"},
+			},
+			{
+				PreConfig: func() {
+					core.mu.Lock()
+					defer core.mu.Unlock()
+					for id := range core.snapshotSchedules {
+						core.snapshotSchedules[id] = client.VolumeSnapshotSchedule{}
+					}
+				},
+				Config:           core.config(nightly),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{update}},
+				Check:            expectVolumeSchedule(core, client.VolumeSnapshotSchedule{Enabled: true, HourUTC: 3, RetentionDays: 14}),
+			},
+			{
+				Config:           core.config(volume("")),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{update}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("brimble_volume.data", "snapshot_schedule.hour_utc"),
+					expectVolumeSchedule(core, client.VolumeSnapshotSchedule{}),
+				),
+			},
+		},
+	})
+}
+
+func TestVolumeSnapshotScheduleFailures(t *testing.T) {
+	core := newFakeCore(t)
+	daily := core.config(volume("  snapshot_schedule = {}"))
+	nightly := core.config(volume("  snapshot_schedule = { hour_utc = 3 }"))
+	scheduleRoute := "/v1/volumes/:id/snapshot-schedule"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{
+			{
+				PreConfig:   func() { core.fail("PATCH " + scheduleRoute) },
+				Config:      daily,
+				ExpectError: regexp.MustCompile("Unable to set the volume's snapshot schedule"),
+			},
+			{Config: daily},
+			{
+				PreConfig:   func() { core.fail("GET " + scheduleRoute) },
+				Config:      daily,
+				ExpectError: regexp.MustCompile("Unable to read the volume's snapshot schedule"),
+			},
+			{
+				PreConfig:   func() { core.fail("PATCH " + scheduleRoute) },
+				Config:      nightly,
+				ExpectError: regexp.MustCompile("Unable to update the volume's snapshot schedule"),
+			},
+			{
+				PreConfig:   func() { core.failAfter["PATCH "+scheduleRoute] = "GET /v1/volumes/:id" },
+				Config:      nightly,
+				ExpectError: regexp.MustCompile("Unable to read volume"),
+			},
+		},
+	})
+}
+
+func TestVolumeSnapshotScheduleValidation(t *testing.T) {
+	core := newFakeCore(t)
+	cases := []struct {
+		message string
+		config  string
+	}{
+		{"Invalid snapshot hour", volume("  snapshot_schedule = { hour_utc = 24 }")},
+		{"Invalid snapshot hour", volume("  snapshot_schedule = { hour_utc = -1 }")},
+		{"Invalid snapshot retention", volume("  snapshot_schedule = { retention_days = 0 }")},
+		{"Invalid snapshot retention", volume("  snapshot_schedule = { retention_days = 31 }")},
+	}
+	for _, c := range cases {
+		t.Run(c.message, func(t *testing.T) {
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: providerFactories(),
+				Steps:                    []resource.TestStep{{Config: core.config(c.config), ExpectError: regexp.MustCompile(c.message)}},
+			})
+		})
+	}
 }

@@ -61,3 +61,23 @@ func (c *Client) ListVolumes(ctx context.Context) ([]Volume, error) {
 	err := c.do(ctx, http.MethodGet, "/v1/volumes", c.listQuery(), nil, &list)
 	return list.Data, err
 }
+
+type VolumeSnapshotSchedule struct {
+	Enabled       bool  `json:"enabled"`
+	HourUTC       int64 `json:"hour_utc"`
+	RetentionDays int64 `json:"retention_days"`
+}
+
+func volumeSnapshotSchedulePath(id string) string {
+	return volumePath(id) + "/snapshot-schedule"
+}
+
+func (c *Client) GetVolumeSnapshotSchedule(ctx context.Context, id string) (VolumeSnapshotSchedule, error) {
+	var schedule VolumeSnapshotSchedule
+	err := c.do(ctx, http.MethodGet, volumeSnapshotSchedulePath(id), nil, nil, &schedule)
+	return schedule, err
+}
+
+func (c *Client) SetVolumeSnapshotSchedule(ctx context.Context, id string, schedule VolumeSnapshotSchedule) error {
+	return c.do(ctx, http.MethodPatch, volumeSnapshotSchedulePath(id), nil, schedule, nil)
+}

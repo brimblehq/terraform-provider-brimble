@@ -84,6 +84,7 @@ type fakeCore struct {
 	environments                  map[string]*fakeEnvironment
 	projects                      map[string]*fakeProject
 	volumes                       map[string]*client.Volume
+	snapshotSchedules             map[string]client.VolumeSnapshotSchedule
 	groups                        map[string]*client.AutoscalingGroup
 	alertRules                    map[string]*client.AlertRule
 	drains                        map[string]*client.LogDrain
@@ -108,27 +109,28 @@ type fakeCore struct {
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
 	core := &fakeCore{
-		t:             t,
-		deployStatus:  "ACTIVE",
-		databasePhase: "ready",
-		ciphertexts:   map[string]string{},
-		buckets:       map[string]*fakeBucket{},
-		envs:          map[string][]client.Env{},
-		domains:       map[string]fakeDomain{},
-		failNext:      map[string]int{},
-		failAfter:     map[string]string{},
-		environments:  map[string]*fakeEnvironment{},
-		projects:      map[string]*fakeProject{},
-		volumes:       map[string]*client.Volume{},
-		groups:        map[string]*client.AutoscalingGroup{},
-		alertRules:    map[string]*client.AlertRule{},
-		drains:        map[string]*client.LogDrain{},
-		subscriptions: map[string]bool{},
-		databaseUsers: map[string]*client.DatabaseUser{},
-		links:         map[string][]client.LinkedProject{},
-		networking:    map[string]*client.NetworkSettings{},
-		rateLimits:    map[string]*client.RateLimits{},
-		configFiles:   map[string]*client.ConfigFile{},
+		t:                 t,
+		deployStatus:      "ACTIVE",
+		databasePhase:     "ready",
+		ciphertexts:       map[string]string{},
+		buckets:           map[string]*fakeBucket{},
+		envs:              map[string][]client.Env{},
+		domains:           map[string]fakeDomain{},
+		failNext:          map[string]int{},
+		failAfter:         map[string]string{},
+		environments:      map[string]*fakeEnvironment{},
+		projects:          map[string]*fakeProject{},
+		volumes:           map[string]*client.Volume{},
+		snapshotSchedules: map[string]client.VolumeSnapshotSchedule{},
+		groups:            map[string]*client.AutoscalingGroup{},
+		alertRules:        map[string]*client.AlertRule{},
+		drains:            map[string]*client.LogDrain{},
+		subscriptions:     map[string]bool{},
+		databaseUsers:     map[string]*client.DatabaseUser{},
+		links:             map[string][]client.LinkedProject{},
+		networking:        map[string]*client.NetworkSettings{},
+		rateLimits:        map[string]*client.RateLimits{},
+		configFiles:       map[string]*client.ConfigFile{},
 	}
 	core.server = httptest.NewServer(http.HandlerFunc(core.handle))
 	t.Cleanup(core.server.Close)
@@ -508,6 +510,13 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.reply(w, http.StatusOK, "ok", volume)
+	case "GET /v1/volumes/:id/snapshot-schedule":
+		f.reply(w, http.StatusOK, "ok", f.snapshotSchedules[parts[2]])
+	case "PATCH /v1/volumes/:id/snapshot-schedule":
+		var body client.VolumeSnapshotSchedule
+		f.decode(r, &body)
+		f.snapshotSchedules[parts[2]] = body
+		f.reply(w, http.StatusOK, "ok", body)
 	case "DELETE /v1/volumes/:id":
 		volume, ok := f.volumes[parts[2]]
 		if !ok {
@@ -951,7 +960,7 @@ var routeWords = map[string]bool{
 	"projects": true, "iac": true, "settings": true, "logs": true, "database": true, "available-databases": true,
 	"tls": true, "pgbouncer": true, "storage": true, "buckets": true, "credentials": true, "regions": true,
 	"environments": true, "envs": true, "domains": true, "decrypt": true, "access": true,
-	"volumes": true, "volume": true, "detach": true, "autoscaling": true, "alert-rules": true, "alerting": true,
+	"volumes": true, "volume": true, "snapshot-schedule": true, "detach": true, "autoscaling": true, "alert-rules": true, "alerting": true,
 	"drains": true, "subscription": true, "users": true, "link-projects": true, "unlink-projects": true, "linked-projects": true,
 	"networking": true, "ratelimits": true, "config-files": true,
 	"maintenance": true, "preview-deployments": true, "preview-branch-filter": true, "cross-environment-access": true, "password-protect": true,
